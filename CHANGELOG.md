@@ -8,6 +8,22 @@ New entries are appended automatically by `scripts/update_changelog.sh`,
 which pulls commit subjects from `git log <previous-tag>..HEAD` and drops
 anything tagged `[chore]`. See the script header for the full release flow.
 
+## [0.19.0] - 2026-11-29
+
+**New**
+- Console dashboard: each printer shows how SpoolHard controls it.
+  **Secured** (green): the slicer certificate and key are installed, so
+  commands are signed. **Developer Mode** (amber): the printer accepts
+  unsigned commands (LAN Only + Developer Mode). **Limited** (red): the
+  printer refuses SpoolHard's commands, so AMS filaments and K values are not
+  set. A Limited printer gets a banner with both fixes: supply the slicer
+  certificate (with a button to Command signing), or turn on LAN Only +
+  Developer Mode on the printer.
+
+**Fixes**
+- Console: the dashboard said the printer was in Developer Mode when it was
+  only using signed commands (a stale value from before signing was set up).
+
 ## [0.18.0] - 2026-11-22
 
 **Fixes**
