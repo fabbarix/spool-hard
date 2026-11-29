@@ -128,6 +128,17 @@ function PrinterRow({ p, spoolById, filamentByFilamentId, stockFilamentIds, libr
       <div className="flex items-center gap-2">
         <StatusDot status={linkStatus} />
         <div className="text-sm font-medium text-text-primary">{p.name || p.serial}</div>
+        {/* Commands go out signed with a slicer certificate the printer
+            trusts. That is NOT Developer Mode (the DevModeBanner covers that;
+            while signing is on the firmware reports the mode as unknown). */}
+        {s.link === 'connected' && s.signing_cert === 'trusted' && (
+          <span
+            className="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-500/15 text-emerald-300"
+            title="SpoolHard signs its commands with a certificate this printer trusts; Developer Mode is not needed."
+          >
+            Signed commands
+          </span>
+        )}
         <div className="text-xs text-text-muted font-mono ml-auto">{p.ip}</div>
       </div>
 

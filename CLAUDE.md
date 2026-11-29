@@ -468,7 +468,11 @@ asleep), and `[ScaleLink][ws]` logs only anomalies + a 60 s summary.
   `developer_mode`) via `_setDevMode`, exposed as `state.developer_mode`.
   Passive hook `kFunBitDevMode` is -1 = DISABLED (bit of `print.fun` unknown, do
   not guess). Web: `DevModeBanner` (content-width, non-dismissible) while any
-  printer is "on". LCD: no Dev Mode indicator (the header warning triangle
+  printer is "on". While signing is enabled the mode cannot be observed
+  (every command is signed and works either way), so connect and every
+  signer change set it to unknown (also persisted) instead of keeping a
+  stale value. The dashboard printer card shows a separate "Signed commands"
+  chip while `signing_cert` is trusted. LCD: no Dev Mode indicator (the header warning triangle
   means printer offline / none configured, see LCD design rules).
 - Command signing (`console/firmware/{include,src}/bambu_signer.*`), verified
   working on the H2S. User supplies slicer cert CHAIN (slicer_cert.pem = leaf +

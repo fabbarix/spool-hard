@@ -335,9 +335,12 @@ void BambuPrinter::_ensureConnected() {
             // The probe is an UNSIGNED print command; with Developer Mode
             // off the printer rejects it (84033543) and Bambu Studio shows
             // that as a badly signed command on every console restart.
-            // With signing on our commands work either way, so skip it and
-            // keep the persisted dev_mode.
+            // With signing on our commands work either way, so skip it.
+            // Every command is then signed and says nothing about Developer
+            // Mode, so the mode is unknown: drop any value persisted from
+            // before signing (it showed a stale "Developer Mode" banner).
             if (!BambuSigner::enabled()) _sendDevModeProbe();
+            else _setDevMode(0, "commands are signed; mode not observable");
             _certStart("connected");
         } else {
             _state.link = BambuLinkState::Failed;
@@ -3145,7 +3148,12 @@ void BambuPrinter::_certLoop() {
         _certSeq   = "";
         _certLastStart = 0;
         _state.cert_trust = 0;
-        if (_state.link == BambuLinkState::Connected) _certStart("certificate changed");
+        if (_state.link == BambuLinkState::Connected) {
+            _certStart("certificate changed");
+            // Same rule as on connect: signed -> unknown, unsigned -> probe.
+            if (BambuSigner::enabled()) _setDevMode(0, "commands are signed; mode not observable");
+            else _sendDevModeProbe();
+        }
     }
     if (_certPhase == CertPhase::Idle || (int32_t)(millis() - _certDeadline) < 0) return;
     if (_state.link != BambuLinkState::Connected) { _certPhase = CertPhase::Idle; return; }
