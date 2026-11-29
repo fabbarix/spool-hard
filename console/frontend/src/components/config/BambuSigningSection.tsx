@@ -63,6 +63,8 @@ export function BambuSigningSection() {
   const configured = !!data?.configured;
 
   return (
+    // id: scroll target of the Limited-mode banner.
+    <div id="command-signing" className="scroll-mt-4">
     <SectionCard
       title="Command signing"
       icon={<FileKey2 size={16} />}
@@ -124,6 +126,7 @@ export function BambuSigningSection() {
         onCancel={() => setConfirmRemove(false)}
       />
     </SectionCard>
+    </div>
   );
 }
 

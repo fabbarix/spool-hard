@@ -48,6 +48,9 @@ export interface PrinterState {
   // Developer Mode (LAN control authorised): detected from command acks,
   // persisted by the firmware across reboots. 'unknown' until first evidence.
   developer_mode?: 'on' | 'off' | 'unknown';
+  // secured: slicer cert + key installed (commands signed). Otherwise from
+  // the unsigned probe: developer (accepted), limited (refused), unknown.
+  control_mode?: 'secured' | 'developer' | 'limited' | 'unknown';
   // Command-signing certificate registration on this printer (it forgets
   // it on every power cycle; the console re-registers automatically).
   signing_cert?: 'off' | 'checking' | 'installing' | 'trusted' | 'failed';

@@ -128,17 +128,7 @@ function PrinterRow({ p, spoolById, filamentByFilamentId, stockFilamentIds, libr
       <div className="flex items-center gap-2">
         <StatusDot status={linkStatus} />
         <div className="text-sm font-medium text-text-primary">{p.name || p.serial}</div>
-        {/* Commands go out signed with a slicer certificate the printer
-            trusts. That is NOT Developer Mode (the DevModeBanner covers that;
-            while signing is on the firmware reports the mode as unknown). */}
-        {s.link === 'connected' && s.signing_cert === 'trusted' && (
-          <span
-            className="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-500/15 text-emerald-300"
-            title="SpoolHard signs its commands with a certificate this printer trusts; Developer Mode is not needed."
-          >
-            Signed commands
-          </span>
-        )}
+        {s.link === 'connected' && <ControlModeChip mode={s.control_mode} />}
         <div className="text-xs text-text-muted font-mono ml-auto">{p.ip}</div>
       </div>
 
@@ -770,5 +760,25 @@ function AnalysisResult({ a }: { a: GcodeAnalysis }) {
         })}
       </div>
     </div>
+  );
+}
+
+// Secured = signed commands (slicer cert + key installed). Developer = LAN
+// Only + Developer Mode. Limited = the printer refuses our commands (the
+// banner explains both fixes). Nothing while unknown.
+function ControlModeChip({ mode }: { mode?: string }) {
+  const m = {
+    secured:   { label: 'Secured',        cls: 'bg-emerald-500/15 text-emerald-300',
+                 title: 'SpoolHard signs its commands with your slicer certificate; Developer Mode is not needed.' },
+    developer: { label: 'Developer Mode', cls: 'bg-amber-500/15 text-amber-300',
+                 title: 'The printer is in LAN Only + Developer Mode, so it accepts unsigned commands.' },
+    limited:   { label: 'Limited',        cls: 'bg-red-500/15 text-red-300',
+                 title: 'The printer refuses SpoolHard commands: supply the slicer certificate (Secured) or enable Developer Mode.' },
+  }[mode ?? ''];
+  if (!m) return null;
+  return (
+    <span className={`px-2 py-0.5 rounded text-[11px] font-medium ${m.cls}`} title={m.title}>
+      {m.label}
+    </span>
   );
 }

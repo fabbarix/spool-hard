@@ -3528,6 +3528,14 @@ void ConsoleWebServer::_handleCloudPublicCacheDelete(AsyncWebServerRequest* req)
 
 // ── Printer CRUD + state ────────────────────────────────────
 
+// One per-printer control mode: "secured" (slicer cert + key installed, all
+// commands signed), else from the unsigned probe: "developer" (accepted),
+// "limited" (refused: no Developer Mode, no keys), "unknown" (not probed yet).
+static const char* controlMode(uint8_t dev_mode) {
+    if (BambuSigner::enabled()) return "secured";
+    return dev_mode == 2 ? "developer" : dev_mode == 1 ? "limited" : "unknown";
+}
+
 static void serializePrinter(JsonObject out, const PrinterConfig& cfg, const BambuPrinter* p) {
     JsonDocument doc;
     cfg.toJson(doc, /*include_secret*/ false);
@@ -3537,6 +3545,7 @@ static void serializePrinter(JsonObject out, const PrinterConfig& cfg, const Bam
     if (!p) {
         st["link"] = "disconnected";
         st["developer_mode"] = cfg.dev_mode == 2 ? "on" : cfg.dev_mode == 1 ? "off" : "unknown";
+        st["control_mode"]   = controlMode(cfg.dev_mode);
         return;
     }
     const PrinterState& s = p->state();
@@ -3560,6 +3569,7 @@ static void serializePrinter(JsonObject out, const PrinterConfig& cfg, const Bam
     if (s.error_message.length()) st["error"] = s.error_message;
     st["commands_rejected_auth"] = s.commands_rejected_auth;
     st["developer_mode"] = s.dev_mode == 2 ? "on" : s.dev_mode == 1 ? "off" : "unknown";
+    st["control_mode"]   = controlMode(s.dev_mode);
     {
         static const char* kTrust[] = { "off", "checking", "installing", "trusted", "failed" };
         st["signing_cert"] = kTrust[s.cert_trust < 5 ? s.cert_trust : 0];

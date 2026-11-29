@@ -5,7 +5,7 @@ import { WebSocketProvider } from '@spoolhard/ui/providers/WebSocketProvider';
 import { ReconnectProvider } from '@spoolhard/ui/providers/ReconnectProvider';
 import { ReconnectOverlay } from '@spoolhard/ui/components/ReconnectOverlay';
 import { Header } from './components/layout/Header';
-import { DevModeBanner } from './components/layout/DevModeBanner';
+import { ControlModeBanner } from './components/layout/ControlModeBanner';
 import { NavTabs, BottomTabBar } from './components/layout/NavTabs';
 import { DashboardPage } from './pages/DashboardPage';
 import { SpoolsPage } from './pages/SpoolsPage';
@@ -43,6 +43,19 @@ export default function App() {
     setTab(t);
   }, []);
 
+  // Limited-mode banner -> Config, then scroll to the Command signing card
+  // once the lazy Config page has rendered it (up to ~2 s).
+  const openSigning = useCallback(() => {
+    navigate('config');
+    let tries = 0;
+    const tick = () => {
+      const el = document.getElementById('command-signing');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else if (++tries < 40) setTimeout(tick, 50);
+    };
+    setTimeout(tick, 0);
+  }, [navigate]);
+
   useEffect(() => {
     const onPop = () => setTab(pathToTab());
     window.addEventListener('popstate', onPop);
@@ -75,7 +88,7 @@ export default function App() {
               <div className="shrink-0">
                 <Header />
                 <NavTabs activeTab={tab} onTabChange={navigate} />
-                <DevModeBanner />
+                <ControlModeBanner onOpenSigning={openSigning} />
               </div>
               <main className="flex-1 overflow-y-auto">
                 <div className="mx-auto max-w-[1100px] p-4">
