@@ -97,8 +97,13 @@ private:
     SlicerSlot _slicerSlots[MAX_TOOLS];
     bool       _slicerHeaderParsed = false;
 
+    // Inside a `; VFLUSH_START` .. `; VFLUSH_END` block (H2-series
+    // filament-change flush, see _processLine).
+    bool _inVFlush = false;
+
     void _processLine(char* line);   // NUL-terminated, edited in place
     void _addExtrusion(float delta_mm);
+    void _addPositive(float mm);     // count mm as used (no retract-debt offset; VFLUSH)
     // Try to parse a header `; key = a;b;c[;d…]` line into slicer-slot
     // metadata. Returns true if the line matched and was consumed (so
     // _processLine can skip the normal G-code branch).

@@ -28,6 +28,13 @@ int main(int argc, char** argv) {
     a = run("M83\nT0\nG1 E3\nG1 E-2\nT1\nG1 E4\nT0\nG1 E2\nG1 E1\n");
     assert(fabsf(a->tool(0).mm - 4.f) < 1e-3f);
     assert(fabsf(a->tool(1).mm - 4.f) < 1e-3f);
+    // H2 virtual flush: commented ;VG1 moves inside VFLUSH blocks count for
+    // the tool selected before them, and never repay retract debt; ;VG1
+    // outside a block is ignored.
+    a = run("M83\nT0\nG1 E10\nG1 E-2\nT1\n; VFLUSH_START\n;VG1 E41.5 F399\n;VG1 E20.5 F399\n"
+            "; VFLUSH_END\n;VG1 E99\nG1 E5\n");
+    assert(fabsf(a->tool(0).mm - 10.f) < 1e-3f);
+    assert(fabsf(a->tool(1).mm - 67.f) < 1e-3f);
     puts("synthetic: ok");
 
     for (int i = 1; i < argc; ++i) {

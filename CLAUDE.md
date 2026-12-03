@@ -760,6 +760,13 @@ one-liner in header; `test/host/stubs/Arduino.h` supplies String). On a
 terminal transition `_commitPrintConsumption(finished)` bills 100% only on
 FINISH; FAILED / IDLE (stopped) bill up to the last `progress_pct` seen while
 printing (the report's mc_percent is applied after the transition handler).
+H2-series filament-change FLUSH is not in the gcode as moves: the printer
+does it from `M620.10 ... L<len>`, and the file only carries commented
+`;VG1 E<mm>` lines between `; VFLUSH_START` / `; VFLUSH_END` (after
+`T<next>`). The analyzer counts those for the incoming tool, without retract
+debt (`_addPositive`); without them a 4-change print read 10.59 g vs the
+slicer's 13.11 g, with them per-tool matches used_g (+~0.15 g start purge
+line, which the slicer omits). Prime tower / start purge are normal moves.
 Single-tool prints bind the tool to the feeding tray (`active_tray`), but the
 analysis finishes ~30 s in, while the H2S still has the PREVIOUS job's
 filament loaded. `_followSingleToolTray()` (end of every `_parseReport`)

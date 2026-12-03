@@ -17,6 +17,7 @@ void GCodeAnalyzer::reset() {
     _swaps    = 0;
     _pctEverSeen = false;
     _slicerHeaderParsed = false;
+    _inVFlush = false;
     for (int i = 0; i < MAX_TOOLS; ++i) {
         _tools[i] = ToolUsage{};
         _diameters[i] = DEFAULT_DIAMETER;
@@ -55,6 +56,11 @@ void GCodeAnalyzer::_addExtrusion(float delta_mm) {
     debt     -= repay;
     delta_mm -= repay;
     if (delta_mm <= 0.f) return;
+    _addPositive(delta_mm);
+}
+
+void GCodeAnalyzer::_addPositive(float delta_mm) {
+    if (_active < 0 || _active >= MAX_TOOLS || delta_mm <= 0.f) return;
     _tools[_active].mm += delta_mm;
     _totalMm += delta_mm;
     // Running grams update so callers polling totalGrams() during a
@@ -80,6 +86,19 @@ void GCodeAnalyzer::_processLine(char* rawLine) {
     // for the result packer. Parse them BEFORE the strip-comment step
     // — once we hit real G-code those don't recur.
     if (rawLine[0] == ';') {
+        // H2-series filament change: the flush is done by the printer from
+        // M620.10 L<len>, and the gcode carries it only as COMMENTED moves:
+        //   ; VFLUSH_START / ;VG1 E41.5 F399 / ;VG1 E20.86 F399 / ; VFLUSH_END
+        // They follow T<next>, so the flushed length is the NEW filament's.
+        // Skipping them (as comments) missed ~2.5 g on a 4-change print
+        // (13.11 g slicer used_g vs 10.59 g counted).
+        if (strncmp(rawLine, "; VFLUSH_START", 14) == 0) { _inVFlush = true;  return; }
+        if (strncmp(rawLine, "; VFLUSH_END", 12) == 0)   { _inVFlush = false; return; }
+        if (_inVFlush && strncmp(rawLine, ";VG1 ", 5) == 0) {
+            const char* p = strstr(rawLine, " E");
+            if (p) _addPositive(atof(p + 2));
+            return;
+        }
         if (_maybeParseSlicerHeader(rawLine)) return;
         // Other comments are noise — fall through and let the strip-
         // comment step below ignore them.
