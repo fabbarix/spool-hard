@@ -8,6 +8,40 @@ New entries are appended automatically by `scripts/update_changelog.sh`,
 which pulls commit subjects from `git log <previous-tag>..HEAD` and drops
 anything tagged `[chore]`. See the script header for the full release flow.
 
+## [0.20.0] - 2026-12-06
+
+**New**
+- Console: print history. Every print is recorded on the SD card with its
+  start and end time, result, the grams taken from each spool, the cost and
+  the slicer's estimates, plus the plate preview from the 3MF. The new
+  **Prints** tab shows totals for this month, last month, this year or all
+  time, a list (or a grid of previews) you can search and filter, and a panel
+  to correct a print: name, result, which spool and how many grams, cost and
+  a note. Edits can also adjust the spool weights, the original values are
+  kept so an edit can be reverted, and deleting a print can return its
+  filament to the spools. "Delete older prints" clears old entries.
+- Console: spool prices. Enter what a spool cost in the spool editor; each
+  print's cost is worked out from it and kept with the print, so later price
+  changes don't rewrite past prints.
+- Console: time zone and currency (Config → Setup → "Time & cost"). The
+  console's clock follows your time zone; "Use this browser's zone" sets it.
+- Console screen: a print job view with a progress ring, time left and end
+  time, cost so far, and a bar per spool. It opens when a print starts;
+  "Home" goes back, and tapping the printer header on Home ("Job >") reopens
+  it. When a print ends, a receipt shows the time, grams and cost until you
+  tap Done.
+- Console screen and dashboard: the scale state is an icon. Empty pans: the
+  scale is empty (grey) or has no reading yet (blue). Full pans: the weight is
+  stable (green). Rocking: the weight is settling (orange). "!": the scale is
+  uncalibrated (orange).
+
+**Changes**
+- Console screen: the €, £ and ¥ signs are now in the screen fonts.
+
+**Fixes**
+- Console: filament use on H2-series printers now includes the flush during
+  filament changes, so multi-colour prints match the slicer's figures.
+
 ## [0.19.0] - 2026-11-29
 
 **New**
