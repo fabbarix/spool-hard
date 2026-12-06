@@ -14,14 +14,16 @@ import { SpoolsPage } from './pages/SpoolsPage';
 // (default landing page) loads less JS over the ESP32's slow link.
 const EmptyWeightsPage = lazy(() => import('./pages/EmptyWeightsPage').then((m) => ({ default: m.EmptyWeightsPage })));
 const FilamentsPage    = lazy(() => import('./pages/FilamentsPage').then((m) => ({ default: m.FilamentsPage })));
+const PrintsPage       = lazy(() => import('./pages/PrintsPage').then((m) => ({ default: m.PrintsPage })));
 const ConfigPage       = lazy(() => import('./pages/ConfigPage').then((m) => ({ default: m.ConfigPage })));
 
-export type Tab = 'dashboard' | 'spools' | 'empty-weights' | 'filaments' | 'config';
+export type Tab = 'dashboard' | 'spools' | 'prints' | 'empty-weights' | 'filaments' | 'config';
 
 function pathToTab(): Tab {
   const p = window.location.pathname;
   if (p.startsWith('/config'))         return 'config';
   if (p.startsWith('/filaments'))      return 'filaments';
+  if (p.startsWith('/prints'))         return 'prints';
   if (p.startsWith('/empty-weights'))  return 'empty-weights';
   if (p.startsWith('/spools'))         return 'spools';
   return 'dashboard';
@@ -30,6 +32,7 @@ function pathToTab(): Tab {
 const tabPaths: Record<Tab, string> = {
   dashboard:      '/',
   spools:         '/spools',
+  prints:         '/prints',
   'empty-weights':'/empty-weights',
   filaments:      '/filaments',
   config:         '/configuration',
@@ -95,6 +98,7 @@ export default function App() {
                   <Suspense fallback={<div className="text-sm text-text-muted p-4">Loading…</div>}>
                     {tab === 'dashboard'     && <DashboardPage />}
                     {tab === 'spools'        && <SpoolsPage />}
+                    {tab === 'prints'        && <PrintsPage />}
                     {tab === 'empty-weights' && <EmptyWeightsPage />}
                     {tab === 'filaments'     && <FilamentsPage />}
                     {tab === 'config'        && <ConfigPage />}

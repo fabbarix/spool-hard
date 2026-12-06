@@ -16,6 +16,8 @@
 #include "spoolhard/psram_json_alloc.h"
 #include "spoolhard/psram_task.h"   // SPOOLHARD_PSRAM_STACKS_ENABLED
 #include "bambu_signer.h"
+#include "job_history.h"
+#include "locale_config.h"
 #include <WiFiClientSecure.h>
 // Raw-deflate inflater bundled in ROM. Bambu's slicer started shipping
 // some 3MFs with the gcode entry deflate-compressed (method=8) instead
@@ -180,6 +182,10 @@ void GcodeAnalysis::reset() {
         t.material = String();
         t.color    = String();
     }
+    for (auto& t : tools) t.slicer_g = -1.f;
+    plate          = -1;
+    est_s          = -1;
+    est_g          = -1.f;
     has_pct_table  = false;
     memset(grams_at_pct, 0, sizeof(grams_at_pct));
     progress_bytes       = 0;
@@ -653,6 +659,7 @@ void BambuPrinter::_parseReport(const JsonDocument& doc) {
         // analysis and progress has crossed a new 5% boundary.
         _commitIncrementalConsumption();
     }
+    if (print["mc_remaining_time"].is<int>())    _state.remaining_min = print["mc_remaining_time"];
     if (print["layer_num"].is<int>())            _state.layer_num    = print["layer_num"];
     if (print["total_layer_num"].is<int>())      _state.total_layers = print["total_layer_num"];
     if (print["bed_temper"].is<float>())         _state.bed_temp     = print["bed_temper"];
@@ -770,6 +777,7 @@ void BambuPrinter::_parseReport(const JsonDocument& doc) {
 
     // After active_tray + the tray mappings are up to date for this report.
     _followSingleToolTray();
+    _jobTick();
 }
 
 void BambuPrinter::_parseExternalTray(const JsonObjectConst& vt, int wire_id, bool vir_slot) {
@@ -1704,6 +1712,103 @@ static String _bestThreeMfIn(PrinterFtp& ftp, const String& dir, const String& h
 
 std::atomic<bool> g_analysisInflatePsram{true};
 
+// ---------------------------------------------------------------------------
+// 3MF extras for the print history: the plate preview PNGs and the slicer's
+// estimates (Metadata/slice_info.config). Small entries only; everything in
+// PSRAM; fetched over the analysis' open FTPS session.
+
+// Read one ZIP entry into a PSRAM buffer, inflating method 8. Returns
+// nullptr (and logs) on any failure or when the entry exceeds `maxOut`.
+// Caller frees with heap_caps_free. The buffer gets a trailing NUL (not
+// counted in outLen) so text entries can be parsed in place.
+static uint8_t* _fetchZipEntry(PrinterFtp& ftp, const String& path,
+                               const ZipReader::Entry& e, size_t maxOut,
+                               size_t& outLen) {
+    outLen = 0;
+    if (e.uncompressed_size == 0 || e.uncompressed_size > maxOut) return nullptr;
+    if (e.method != 0 && e.method != 8) return nullptr;
+    uint8_t lhdr[64];
+    if (!ftp.retrieveInto(path, e.local_header_offset, sizeof(lhdr), lhdr)) return nullptr;
+    uint16_t nl = 0, xl = 0;
+    if (!ZipReader::parseLocalHeader(lhdr, sizeof(lhdr), nl, xl)) return nullptr;
+    const uint32_t off = e.local_header_offset + 30 + nl + xl;
+    uint8_t* comp = (uint8_t*)heap_caps_malloc(e.compressed_size + 1,
+                                               MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!comp) return nullptr;
+    if (!ftp.retrieveInto(path, off, e.compressed_size, comp)) {
+        heap_caps_free(comp);
+        return nullptr;
+    }
+    if (e.method == 0) {
+        comp[e.compressed_size] = 0;
+        outLen = e.compressed_size;
+        return comp;
+    }
+    uint8_t* out = (uint8_t*)heap_caps_malloc(e.uncompressed_size + 1,
+                                              MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    auto* dec = (tinfl_decompressor*)heap_caps_malloc(sizeof(tinfl_decompressor),
+                                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!out || !dec) {
+        if (out) heap_caps_free(out);
+        if (dec) heap_caps_free(dec);
+        heap_caps_free(comp);
+        return nullptr;
+    }
+    tinfl_init(dec);
+    size_t inLen = e.compressed_size, outN = e.uncompressed_size;
+    tinfl_status st = tinfl_decompress(dec, comp, &inLen, out, out, &outN,
+                                       TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+    heap_caps_free(dec);
+    heap_caps_free(comp);
+    if (st != TINFL_STATUS_DONE) {
+        heap_caps_free(out);
+        return nullptr;
+    }
+    out[outN] = 0;
+    outLen = outN;
+    return out;
+}
+
+// Value of the XML attribute `attr="..."` within [from, to). Returns false
+// when absent.
+static bool _xmlAttr(const char* from, const char* to, const char* attr, String& val) {
+    char key[24];
+    snprintf(key, sizeof(key), " %s=\"", attr);
+    const char* p = strstr(from, key);
+    if (!p || p >= to) return false;
+    p += strlen(key);
+    const char* q = strchr(p, '"');
+    if (!q || q > to) return false;
+    val = String(p).substring(0, q - p);
+    return true;
+}
+
+// slice_info.config -> est_s / est_g / per-tool used_g. Filament ids are
+// 1-based slicer filament numbers, i.e. tool T(id-1).
+static void _parseSliceInfo(const char* xml, GcodeAnalysis& a, float slicer_g[16]) {
+    String v;
+    const char* end = xml + strlen(xml);
+    const char* p = strstr(xml, "key=\"prediction\"");
+    if (p) {
+        const char* eol = strchr(p, '>');
+        if (eol && _xmlAttr(p - 1, eol, "value", v)) a.est_s = v.toInt();
+    }
+    p = strstr(xml, "key=\"weight\"");
+    if (p) {
+        const char* eol = strchr(p, '>');
+        if (eol && _xmlAttr(p - 1, eol, "value", v)) a.est_g = v.toFloat();
+    }
+    for (p = strstr(xml, "<filament "); p; p = strstr(p + 1, "<filament ")) {
+        const char* eol = strchr(p, '>');
+        if (!eol) eol = end;
+        String id, g;
+        if (_xmlAttr(p, eol, "id", id) && _xmlAttr(p, eol, "used_g", g)) {
+            int t = id.toInt() - 1;
+            if (t >= 0 && t < 16) slicer_g[t] = g.toFloat();
+        }
+    }
+}
+
 bool BambuPrinter::analyseRemote(const String& requestedPath) {
     if (_analysisInProgress) {
         _lastAnalysis.error = "analysis already in progress";
@@ -1917,6 +2022,15 @@ bool BambuPrinter::analyseRemote(const String& requestedPath) {
     uint32_t data_offset      = 0;
     uint32_t data_length      = 0;   // 0 means "stream until EOF" (raw)
     uint16_t data_method      = 0;   // 0=stored, 8=deflate (only set on .3mf path)
+    // Print-history extras from the 3MF (see _fetchZipEntry).
+    float    sliceG[16];
+    for (float& g : sliceG) g = -1.f;
+    uint8_t* pvBuf[2] = {nullptr, nullptr};
+    size_t   pvLen[2] = {0, 0};
+    struct PvGuard {
+        uint8_t** b;
+        ~PvGuard() { for (int i = 0; i < 2; ++i) if (b[i]) heap_caps_free(b[i]); }
+    } pv_guard{pvBuf};
 
     if (!is_raw_gcode) {
         // ── ZIP-wrapped 3MF path ─────────────────────────────────
@@ -1999,6 +2113,40 @@ bool BambuPrinter::analyseRemote(const String& requestedPath) {
                         String(gcode.method));
         }
         data_method = gcode.method;
+
+        // History extras: plate number from "Metadata/plate_<N>.gcode",
+        // the matching preview PNGs and slice_info.config. All optional;
+        // a failure here never fails the analysis.
+        {
+            int pAt = gcode.name.lastIndexOf("plate_");
+            int dot = gcode.name.lastIndexOf('.');
+            if (pAt >= 0 && dot > pAt + 6) {
+                result.plate = gcode.name.substring(pAt + 6, dot).toInt();
+            }
+            const int plate = result.plate > 0 ? result.plate : 1;
+            const String pv[2] = {
+                "Metadata/plate_" + String(plate) + ".png",
+                "Metadata/plate_" + String(plate) + "_small.png",
+            };
+            for (auto& e : entries) {
+                for (int k = 0; k < 2; ++k) {
+                    if (!pvBuf[k] && e.name == pv[k]) {
+                        pvBuf[k] = _fetchZipEntry(ftp, path, e, 128 * 1024, pvLen[k]);
+                    }
+                }
+                if (e.name == "Metadata/slice_info.config") {
+                    size_t n = 0;
+                    uint8_t* xml = _fetchZipEntry(ftp, path, e, 32 * 1024, n);
+                    if (xml) {
+                        _parseSliceInfo((const char*)xml, result, sliceG);
+                        heap_caps_free(xml);
+                    }
+                }
+            }
+            dlog("history", "%s 3mf extras: plate %d preview %u/%u B, est %lds %.2fg",
+                 _cfg.serial.c_str(), result.plate, (unsigned)pvLen[0],
+                 (unsigned)pvLen[1], (long)result.est_s, result.est_g);
+        }
 
         // Resolve local-header → data offset. Bambu often inserts an extra field
         // so compressed data doesn't start at local_header_offset + 30 + name_len.
@@ -2399,6 +2547,7 @@ bool BambuPrinter::analyseRemote(const String& requestedPath) {
                 out.color    = tr.tray_color;
             }
         }
+        out.slicer_g = sliceG[i];
         result.tools[emitted++] = out;
     }
     result.tool_count   = emitted;
@@ -2433,6 +2582,20 @@ bool BambuPrinter::analyseRemote(const String& requestedPath) {
          _inflateStats.fallback ? "(fallback)" : "",
          (unsigned)_inflateStats.decomp_size,
          (unsigned)_inflateStats.free_int_start, (unsigned)_inflateStats.free_int_min);
+    // Hand the previews to loopTask (_jobTick writes them to the history
+    // directory). Swap under the spinlock, free the displaced ones outside.
+    {
+        uint8_t* old[2];
+        portENTER_CRITICAL(&_pvMux);
+        for (int k = 0; k < 2; ++k) {
+            old[k]    = _pvBuf[k];
+            _pvBuf[k] = pvBuf[k];
+            _pvLen[k] = pvLen[k];
+            pvBuf[k]  = nullptr;     // ownership moved; PvGuard frees nothing
+        }
+        portEXIT_CRITICAL(&_pvMux);
+        for (int k = 0; k < 2; ++k) if (old[k]) heap_caps_free(old[k]);
+    }
     // `result` is already a reference to `_lastAnalysis`, so no copy needed.
     _analysisInProgress = false;
     // Final push — `valid=true` now, in_progress=false. The rate-limit
@@ -2852,6 +3015,7 @@ void BambuPrinter::_handleGcodeStateTransition(const String& prev, const String&
                               _cfg.serial.c_str());
             }
         }
+        _jobOpen();
         return;
     }
 
@@ -2860,6 +3024,24 @@ void BambuPrinter::_handleGcodeStateTransition(const String& prev, const String&
         if (_analysisCommitted) return;
         _commitPrintConsumption(now == "FINISH");
         _analysisCommitted = true;
+        _jobClose(now == "FINISH" ? "finished" : now == "FAILED" ? "failed" : "cancelled",
+                  _progressCommittedPct);
+        return;
+    }
+
+    // First report after a console boot with the printer already idle or
+    // done: a history record left "running" (the job ended while the
+    // console was off) is closed with what was billed before the reboot.
+    if (prev.isEmpty() && !_isActiveGcodeState(now)) {
+        JobRecord rec;
+        if (g_history.ready() && g_history.findRunning(_cfg.serial, rec)) {
+            rec.status   = (now == "FINISH") ? "finished"
+                         : (now == "FAILED") ? "failed" : "interrupted";
+            rec.ended_at = LocaleConfig::nowEpoch();
+            g_history.upsert(rec);
+            dlog("history", "%s closed orphan job %s as %s", _cfg.serial.c_str(),
+                 rec.id.c_str(), rec.status.c_str());
+        }
     }
 }
 
@@ -3042,6 +3224,16 @@ void BambuPrinter::_commitIncrementalConsumption() {
     _commitConsumptionTo(stepTarget, _jobKey(),
                          _lastAnalysis.has_pct_table ? "live/M73" : "live/linear");
     _progressCommittedPct = stepTarget;
+    // Keep the running history record's grams in step with what the
+    // spools were billed (one small SD append per 5%).
+    if (_jobId.length() && _jobAttached && g_history.ready()) {
+        JobRecord rec;
+        if (g_history.get(_jobId, rec) && rec.status == "running") {
+            rec.progress = stepTarget;
+            _jobFillTools(rec, stepTarget);
+            g_history.upsert(rec);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -3171,4 +3363,175 @@ void BambuPrinter::_certLoop() {
         }
         _certQueryList();
     }
+}
+
+// ---------------------------------------------------------------------------
+// Print history (job_history.h). All on loopTask.
+
+// Cost per gram of a spool: price / advertised net weight. -1 = unknown.
+static float _spoolRate(const String& spool_id) {
+    if (spool_id.isEmpty()) return -1.f;
+    SpoolRecord sp;
+    if (!g_store.findById(spool_id, sp)) return -1.f;
+    if (sp.price < 0.f || sp.weight_advertised <= 0) return -1.f;
+    return sp.price / (float)sp.weight_advertised;
+}
+
+void BambuPrinter::_jobFillTools(JobRecord& rec, int pct) {
+    if (!_lastAnalysis.valid) return;
+    // Keep each tool's rate snapshot once taken, so a price edit mid-print
+    // or later never re-prices this job.
+    std::vector<JobTool> prev = rec.tools;
+    rec.tools.clear();
+    for (int i = 0; i < _lastAnalysis.tool_count; ++i) {
+        const auto& t = _lastAnalysis.tools[i];
+        JobTool jt;
+        jt.tool     = t.tool_idx;
+        jt.spool    = t.spool_id;
+        jt.material = t.material;
+        jt.color    = t.color;
+        jt.ams_unit = t.ams_unit;
+        jt.slot     = t.slot_id;
+        jt.slicer_g = t.slicer_g;
+        jt.grams    = _deltaGrams(_lastAnalysis, t, 0, pct);
+        jt.rate     = -1.f;
+        for (const auto& p : prev) {
+            if (p.tool == jt.tool && p.spool == jt.spool && p.rate >= 0.f) jt.rate = p.rate;
+        }
+        if (jt.rate < 0.f) jt.rate = _spoolRate(jt.spool);
+        jt.cost = jt.rate >= 0.f ? jt.grams * jt.rate : -1.f;
+        rec.tools.push_back(jt);
+    }
+    rec.currency = LocaleConfig::currency();
+    rec.recomputeTotals();
+}
+
+void BambuPrinter::_jobOpen() {
+    _jobId = "";
+    _jobAttached = false;
+    if (!g_history.ready()) return;
+    const String key = _jobKey();
+    JobRecord rec;
+    // Console rebooted mid-print (prev=="" -> RUNNING): resume its record.
+    if (g_history.findRunning(_cfg.serial, rec)) {
+        if (key.length() && rec.job_key == key) {
+            _jobId = rec.id;
+            _jobStartUptime = millis() / 1000;
+            dlog("history", "%s resumed job %s (%s)", _cfg.serial.c_str(),
+                 rec.id.c_str(), rec.name.c_str());
+            return;
+        }
+        // A different job left open: it ended while the console was away.
+        rec.status   = "interrupted";
+        rec.ended_at = LocaleConfig::nowEpoch();
+        g_history.upsert(rec);
+    }
+    JobRecord nr;
+    nr.printer      = _cfg.serial;
+    nr.printer_name = _cfg.name;
+    nr.name         = _state.subtask_name;
+    if (nr.name.endsWith(".3mf")) nr.name.remove(nr.name.length() - 4);
+    nr.task_id      = _state.task_id;
+    nr.job_key      = key;
+    nr.started_at   = LocaleConfig::nowEpoch();
+    nr.status       = "running";
+    nr.progress     = _state.progress_pct > 0 ? _state.progress_pct : 0;
+    nr.currency     = LocaleConfig::currency();
+    _jobStartUptime = millis() / 1000;
+    if (g_history.upsert(nr)) {
+        _jobId = nr.id;
+        dlog("history", "%s opened job %s \"%s\"", _cfg.serial.c_str(),
+             nr.id.c_str(), nr.name.c_str());
+    }
+}
+
+void BambuPrinter::_jobTick() {
+    if (_jobId.isEmpty() || !g_history.ready()) return;
+    // Attach the analysis once it is valid and not being rewritten.
+    bool previewPending;
+    portENTER_CRITICAL(&_pvMux);
+    previewPending = _pvBuf[0] || _pvBuf[1];
+    portEXIT_CRITICAL(&_pvMux);
+    const bool attachNow = !_jobAttached && _lastAnalysis.valid && !_analysisInProgress;
+    if (!attachNow && !previewPending) return;
+    if (_analysisInProgress) return;
+
+    JobRecord rec;
+    if (!g_history.get(_jobId, rec)) { _jobId = ""; return; }
+    bool dirty = false;
+
+    if (previewPending) {
+        uint8_t* b[2]; size_t n[2];
+        portENTER_CRITICAL(&_pvMux);
+        for (int k = 0; k < 2; ++k) { b[k] = _pvBuf[k]; n[k] = _pvLen[k]; _pvBuf[k] = nullptr; _pvLen[k] = 0; }
+        portEXIT_CRITICAL(&_pvMux);
+        for (int k = 0; k < 2; ++k) {
+            if (!b[k]) continue;
+            if (g_history.savePreview(rec.id, k == 1, b[k], n[k])) {
+                if (k == 0) rec.preview = true; else rec.preview_small = true;
+                dirty = true;
+            }
+            heap_caps_free(b[k]);
+        }
+    }
+    if (attachNow) {
+        rec.plate = _lastAnalysis.plate;
+        rec.est_s = _lastAnalysis.est_s;
+        rec.est_g = _lastAnalysis.est_g;
+        _jobFillTools(rec, _progressCommittedPct);
+        _jobAttached = true;
+        dirty = true;
+    }
+    // Started before SNTP answered: back-date from uptime once it has.
+    if (rec.started_at == 0 && LocaleConfig::clockSet()) {
+        uint32_t up = millis() / 1000;
+        rec.started_at = LocaleConfig::nowEpoch() - (up - _jobStartUptime);
+        dirty = true;
+    }
+    if (dirty) g_history.upsert(rec);
+}
+
+void BambuPrinter::_jobClose(const char* status, int pct) {
+    if (_jobId.isEmpty() || !g_history.ready()) { _jobId = ""; return; }
+    // Previews / analysis may still be pending (very short print).
+    _jobTick();
+    JobRecord rec;
+    if (g_history.get(_jobId, rec)) {
+        rec.status   = status;
+        rec.progress = pct;
+        rec.ended_at = LocaleConfig::nowEpoch();
+        if (rec.started_at == 0 && rec.ended_at) {
+            rec.started_at = rec.ended_at - (millis() / 1000 - _jobStartUptime);
+        }
+        _jobFillTools(rec, pct);
+        g_history.upsert(rec);
+        dlog("history", "%s closed job %s: %s at %d%%, %.2fg cost %.2f %s",
+             _cfg.serial.c_str(), rec.id.c_str(), status, pct, rec.grams,
+             rec.cost, rec.currency.c_str());
+        _lastClosedJobId = _jobId;
+        _jobCloseSeq++;
+    }
+    _jobId = "";
+    _jobAttached = false;
+}
+
+int BambuPrinter::liveJobTools(LiveJobTool* out, int max) const {
+    if (!_lastAnalysis.valid) return 0;
+    int pct = _state.progress_pct;
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    int n = 0;
+    for (int i = 0; i < _lastAnalysis.tool_count && n < max; ++i) {
+        const auto& t = _lastAnalysis.tools[i];
+        LiveJobTool& o = out[n++];
+        o.tool     = t.tool_idx;
+        o.ams_unit = t.ams_unit;
+        o.slot     = t.slot_id;
+        o.material = t.material;
+        o.color    = t.color;
+        o.used_g   = _deltaGrams(_lastAnalysis, t, 0, pct);
+        o.total_g  = t.grams;
+        o.rate     = _spoolRate(t.spool_id);
+    }
+    return n;
 }

@@ -37,6 +37,7 @@ inline void bambuBuildReportFilter(JsonDocument& f) {
     p["gcode_file"]      = true;
     p["task_id"]         = true;
     p["mc_percent"]      = true;
+    p["mc_remaining_time"] = true;
     p["layer_num"]       = true;
     p["total_layer_num"] = true;
     p["bed_temper"]      = true;

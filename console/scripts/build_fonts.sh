@@ -44,7 +44,7 @@ fi
 # expects (bullet, degree) keeps working. EXTRA_CHARS is the SpoolHard-only
 # extension — edit it and re-run this script to pick up new glyphs.
 MONT_BASE="0x20-0x7F,0xB0,0x2022"
-EXTRA_CHARS="0x2013,0x2014,0x2026"      # en-dash, em-dash, horizontal ellipsis
+EXTRA_CHARS="0x2013,0x2014,0x2026,0xA3,0xA5,0x20AC"   # en-dash, em-dash, ellipsis, pound, yen, euro (dollar is ASCII)
 MONT_RANGE="$MONT_BASE,$EXTRA_CHARS"
 
 # FontAwesome 5 Free Solid glyphs for the LV_SYMBOL_* macros we actually

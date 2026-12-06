@@ -40,6 +40,9 @@ export interface SpoolRecord {
   // firmware side when converting extruded mm → grams for print-consume
   // tracking. 0 or omitted → analyzer uses a per-material-family fallback.
   density?: number;
+  // What the spool cost, in the console currency (/api/locale). -1/absent =
+  // unknown. Cost per gram = price / weight_advertised.
+  price?: number;
   // Bambu tray_info_idx (e.g. "GFL99"). Matches the slicer_filament field in
   // yanshay/SpoolEase's SpoolRecord; sent verbatim on AMS assignment push.
   slicer_filament?: string;

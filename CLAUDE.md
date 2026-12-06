@@ -646,7 +646,13 @@ more" scrolls a page, "^ Top" at the end, hidden when it all fits).
 
 Printer-first home: header (LED + printer name 22pt + big 36pt percent),
 16 px progress bar, state/layer + temps row, a 44 px tappable scale strip
-(opens scale settings), five 88x128 filament tiles (AMS 1.1-1.4 + Ext; the
+(opens scale settings; its right end shows the weight state as a 40x32 icon:
+hollow pans = empty (muted) / no reading yet (sky blue), solid pans = stable
+(green), solid + rocking L/R via a 450 ms lv_timer = settling (orange), "!" =
+uncalibrated (orange). Icons are A8 images recoloured at runtime, generated with
+the web copy by `console/scripts/build_scale_icons.py` -> `src/ui/scale_icons.c`
++ `frontend/src/components/dashboard/scaleIcons.ts`; the web Dashboard mirrors
+it), five 88x128 filament tiles (AMS 1.1-1.4 + Ext; the
 active tray shows a **FEEDING** badge in place of the K line), 44 px footer
 (host / version / IP, tap -> device config). Offline / no printer: a red
 card at y=44..92 with message + 44 px **Retry** button (reconnect all +
@@ -773,6 +779,56 @@ filament loaded. `_followSingleToolTray()` (end of every `_parseReport`)
 re-binds to the live feeding tray. Before the first commit this is a plain
 rebind. After it (e.g. AMS auto-refill) the old spool keeps its grams and
 the new spool's job mark is seeded at the grams committed so far.
+
+## Print history, cost and clock (console)
+
+- Clock: `LocaleConfig` (`locale_config.{h,cpp}`, NVS ns `locale`: `tz` POSIX
+  rule, `tz_name` IANA name, `cur` ISO currency). `begin()` starts SNTP via
+  `configTzTime` (plain `configTime(0,0,..)` would pin UTC). Records store UTC
+  epoch; `nowEpoch()` is 0 until the clock is plausible (>= 2024). The web
+  converts the browser's IANA zone to a POSIX rule from `Intl` offsets
+  (`frontend/src/lib/posixTz.ts`, no zone table). `GET/POST /api/locale`.
+- Spool `price` (console currency, -1 unknown); rate = price / weight_advertised.
+- `JobHistory` (`job_history.{h,cpp}`, `g_history`): `<dir>/jobs.jsonl`
+  (append-then-tombstone, like SpoolStore but append FIRST) + `<id>.png` /
+  `<id>_s.png` previews. `<dir>` = `/spoolease/history` on SD, else LittleFS
+  `/history` (chosen at boot). Lifecycle in `BambuPrinter` (loopTask):
+  `_jobOpen` on the start edge (resumes a "running" record with the same job
+  key after a reboot, marks others "interrupted"), `_jobTick` after each report
+  attaches the analysis once valid + writes previews, every 5% commit rewrites
+  the record's grams, `_jobClose` on the terminal edge (finished / failed /
+  cancelled). A boot that finds the printer idle closes a leftover "running"
+  record. Each tool's cost rate is snapshotted once and kept.
+- The analyse task also reads `Metadata/plate_<N>.png` (512 px, stored, ~7 KB),
+  `plate_<N>_small.png` (128 px) and `Metadata/slice_info.config` (deflated;
+  `prediction` s, `weight` g, per-filament `used_g`, filament id = T+1) via
+  `_fetchZipEntry` (PSRAM; `tinfl_decompress` with a heap decompressor, never
+  the ROM `_mem_to_mem` which puts ~11 KB on the stack). Previews reach loopTask
+  through `_pvBuf` swapped under `_pvMux` (free outside the spinlock).
+- API (`web_history.cpp`): `GET /api/history?offset&limit`, `/summary`
+  (totals, by_status, months in console-local time, by_material),
+  `GET|POST|DELETE /api/history/<id>`, `GET /api/history/<id>/preview[?small=1]`.
+  Edits keep the pre-edit values in `orig` (first edit). `adjust_spools`
+  (POST body / DELETE query) moves grams on the spools; running jobs -> 409.
+  `/api/printers` state carries `job_id` and `remaining_min`
+  (`mc_remaining_time`, in the report filter).
+  `POST /api/history/prune {before}` drops ended jobs started before `before`,
+  at most 100 per request (`more` -> client repeats; each remove is SD I/O on
+  AsyncTCP).
+- Web: **Prints** tab (`pages/PrintsPage.tsx`, `components/prints/`): period
+  chips + totals strip, ledger list with a grid toggle (localStorage
+  `prints.view`), edit drawer (name/result/per-tool spool+grams+cost/note,
+  "change spool weights" checkbox, Revert to `orig`), delete with "return
+  filament to spools", "Delete older prints". `<img>` previews carry `?key=`.
+- LCD job view (`src/ui/ui_job.cpp`, "Ring + tool bars", needs `LV_USE_ARC 1`):
+  `< Home` hides it; while a job is active Home shows "Job >" and the header +
+  bar (y 0..70) is a tap target that reopens it. Opens by itself once per job
+  id at print start, and only over Home/job/receipt. On a history close the
+  receipt shows until Done (5 min -> Home). loopTask builds `UiJobSnapshot` /
+  `UiJobReceipt` in `_refreshJobView()` (main.cpp, 1 Hz, hashed) from
+  `BambuPrinter::liveJobTools()` / `jobCloseSeq()`; the home-UI lv_timer applies
+  them (sections `HS_JOB`, `HS_JOBOPEN`, `HS_RCPT`). Money: EUR/USD/GBP/JPY use
+  € $ £ ¥ (glyphs added in `build_fonts.sh`), others "0.29 CHF". No plate preview on the LCD (no PNG decoder).
 
 ## Gcode-analysis inflate placement measurement (console only)
 

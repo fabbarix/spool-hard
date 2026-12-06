@@ -122,6 +122,9 @@
 #define SPOOLS_PATH_INTERNAL "/spools.jsonl"
 #define SPOOLS_PATH_SD       "/spoolease/spools.jsonl"
 #define SPOOLEASE_SD_DIR     "/spoolease"
+// Print history (job_history.h): SD when mounted at boot, else LittleFS.
+#define HISTORY_DIR_SD       "/spoolease/history"
+#define HISTORY_DIR_INTERNAL "/history"
 
 // Display.
 #define NVS_NS_DISPLAY         "display_cfg"

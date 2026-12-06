@@ -4,6 +4,7 @@ import { Button } from '@spoolhard/ui/components/Button';
 import { InputField } from '@spoolhard/ui/components/InputField';
 import { useSpoolUpsert, remainingGrams, type SpoolRecord } from '../../hooks/useSpools';
 import { useScaleLink } from '../../hooks/useScaleLink';
+import { useLocale, formatMoney } from '../../hooks/useLocale';
 import { useFilamentsDb, type FilamentEntry } from '../../hooks/useFilamentsDb';
 import { useUserFilaments } from '../../hooks/useUserFilaments';
 import { FilamentPicker } from './FilamentPicker';
@@ -22,6 +23,7 @@ interface Props {
 //     the last reading isn't stable.
 export function SpoolDetailPanel({ spool }: Props) {
   const upsert = useSpoolUpsert();
+  const currency = useLocale().data?.currency ?? 'EUR';
   const { data: scale } = useScaleLink();
 
   // Local draft so the user can edit without every keystroke round-tripping.
@@ -102,6 +104,7 @@ export function SpoolDetailPanel({ spool }: Props) {
     draft.weight_advertised !== spool.weight_advertised ||
     draft.weight_core !== spool.weight_core ||
     draft.weight_new !== spool.weight_new ||
+    (draft.price ?? -1) !== (spool.price ?? -1) ||
     draft.nozzle_temp_min !== spool.nozzle_temp_min ||
     draft.nozzle_temp_max !== spool.nozzle_temp_max ||
     draft.slicer_filament !== spool.slicer_filament ||
@@ -188,7 +191,7 @@ export function SpoolDetailPanel({ spool }: Props) {
       </div>
 
       {/* Weights */}
-      <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <InputField
           label="Advertised (g)"
           type="number"
@@ -213,6 +216,23 @@ export function SpoolDetailPanel({ spool }: Props) {
             setDraft({ ...draft, weight_new: e.target.value === '' ? -1 : parseInt(e.target.value, 10) })
           }
         />
+        <div>
+          <InputField
+            label={`Price (${currency})`}
+            type="number"
+            step="0.01"
+            min={0}
+            value={draft.price != null && draft.price >= 0 ? draft.price : ''}
+            onChange={(e) =>
+              setDraft({ ...draft, price: e.target.value === '' ? -1 : Math.max(0, parseFloat(e.target.value)) })
+            }
+          />
+          {draft.price != null && draft.price >= 0 && (draft.weight_advertised ?? 0) > 0 && (
+            <div className="mt-1 text-xs text-text-muted">
+              {formatMoney((draft.price / (draft.weight_advertised as number)) * 1000, currency)} per kg
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Print settings — pushed to Bambu via ams_filament_setting when this

@@ -61,6 +61,12 @@ struct SpoolRecord {
     // via inheritance in the browser).
     float   density = 0.f;
 
+    // What the user paid for this spool, in the console's currency
+    // (LocaleConfig::currency). -1 = unknown. Cost per gram is
+    // price / weight_advertised (the net filament weight); print history
+    // snapshots that rate when a job is billed.
+    float   price = -1.f;
+
     // Slicer filament identifier — Bambu's `tray_info_idx` (e.g. "GFL99" for
     // PLA Basic). Sent verbatim in the ams_filament_setting command so the
     // printer's slicer profile matches. Empty string means "don't set" and

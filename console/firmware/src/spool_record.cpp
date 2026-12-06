@@ -21,6 +21,7 @@ void SpoolRecord::toJson(JsonDocument& doc) const {
     doc["nozzle_temp_min"]   = nozzle_temp_min;
     doc["nozzle_temp_max"]   = nozzle_temp_max;
     doc["density"]           = density;
+    doc["price"]             = price;
     doc["slicer_filament"]   = slicer_filament;
     doc["setting_id"]        = setting_id;
     doc["note"]              = note;
@@ -76,6 +77,7 @@ bool SpoolRecord::fromJson(const JsonDocument& doc) {
     i32("nozzle_temp_min",   nozzle_temp_min);
     i32("nozzle_temp_max",   nozzle_temp_max);
     f32("density",           density);
+    f32("price",             price);
     str("slicer_filament",   slicer_filament);
     str("setting_id",        setting_id);
     str("note",              note);

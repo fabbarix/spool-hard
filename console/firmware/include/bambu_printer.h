@@ -59,6 +59,8 @@ enum class BambuLinkState { Disconnected, Connecting, Connected, Failed };
 // the printer's tool index (0..15). `ams_unit` / `slot_id` and `spool_id` are
 // backfilled from the AMS snapshot at the time the analysis completed so the
 // frontend can correlate tools with physical trays and spools.
+struct JobRecord;   // job_history.h
+
 struct GcodeAnalysisTool {
     int    tool_idx   = -1;
     float  grams      = 0.f;
@@ -68,6 +70,7 @@ struct GcodeAnalysisTool {
     String spool_id;
     String material;     // PLA/ABS/... from the tray info (for UI)
     String color;        // RRGGBBAA
+    float  slicer_g   = -1.f;  // slice_info.config used_g for this tool (-1 unknown)
 };
 
 struct GcodeAnalysis {
@@ -80,6 +83,11 @@ struct GcodeAnalysis {
     float  total_mm      = 0.f;
     int    tool_count    = 0;
     GcodeAnalysisTool tools[16];
+    // From the 3MF (absent for bare .gcode jobs): plate number, and the
+    // slicer's estimates from Metadata/slice_info.config.
+    int    plate         = -1;
+    int32_t est_s        = -1;
+    float  est_g         = -1.f;
 
     // Progress-indexed grams lookup — [pct 0..100][tool_idx 0..15] — populated
     // from the slicer's `M73 P<n>` hints in the 3mf gcode. Valid only when
@@ -167,6 +175,7 @@ struct PrinterState {
     // double-bill grams that were already committed.
     String  task_id;
     int     progress_pct = -1;
+    int     remaining_min = -1;         // print.mc_remaining_time
     int     layer_num    = -1;
     int     total_layers = -1;
     float   bed_temp     = 0.f;
@@ -268,6 +277,22 @@ public:
     const PrinterState& state() const     { return _state; }
     const PrinterConfig& config() const   { return _cfg; }
     const GcodeAnalysis& lastAnalysis() const { return _lastAnalysis; }
+    // Print-history record of the job in progress ("" when none).
+    const String& currentJobId() const { return _jobId; }
+    // Last history record closed by this printer + a counter bumped on each
+    // close (LCD receipt). loopTask only.
+    const String& lastClosedJobId() const { return _lastClosedJobId; }
+    uint32_t jobCloseSeq() const { return _jobCloseSeq; }
+    // Live per-tool view of the running job for the LCD: grams billed up to
+    // the current progress, the whole-print grams and the spool's current
+    // cost per gram (-1 unknown). Returns the tool count (0 = no analysis).
+    struct LiveJobTool {
+        int    tool;
+        int    ams_unit, slot;
+        String material, color;
+        float  used_g, total_g, rate;
+    };
+    int liveJobTools(LiveJobTool* out, int max) const;
     bool  analysisInProgress() const      { return _analysisInProgress; }
     const InflateStats& inflateStats() const { return _inflateStats; }
 
@@ -576,4 +601,24 @@ private:
     void _commitIncrementalConsumption();
     // Single-tool prints: follow the live feeding tray (see .cpp).
     void _followSingleToolTray();
+
+    // ---- Print history (job_history.h), all on loopTask ----
+    // Open (or resume after a reboot) the history record at print start.
+    void _jobOpen();
+    // Attach the finished analysis (tools, slicer estimates, preview) once.
+    void _jobTick();
+    // Close at a terminal transition: bill grams up to `pct`, snapshot cost.
+    void _jobClose(const char* status, int pct);
+    // Fill tools/grams/cost of `rec` from the analysis billed up to `pct`.
+    void _jobFillTools(JobRecord& rec, int pct);
+    String   _jobId;
+    String   _lastClosedJobId;
+    uint32_t _jobCloseSeq    = 0;
+    bool     _jobAttached    = false;
+    uint32_t _jobStartUptime = 0;     // millis()/1000 at open, for clock fix-up
+    // Plate previews captured by the analyse task, handed to loopTask.
+    // Swapped under _pvMux; freed outside it.
+    portMUX_TYPE _pvMux = portMUX_INITIALIZER_UNLOCKED;
+    uint8_t* _pvBuf[2] = {nullptr, nullptr};   // [0] 512 px, [1] 128 px
+    size_t   _pvLen[2] = {0, 0};
 };

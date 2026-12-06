@@ -38,6 +38,8 @@
 #include "scale_discovery.h"
 #include "ssdp_hub.h"
 #include "loop_stat.h"
+#include "job_history.h"
+#include "locale_config.h"
 #include <atomic>
 #include <esp_heap_caps.h>
 #include "spoolhard/serial_mirror.h"
@@ -260,10 +262,10 @@ void setup() {
     housekeepingBegin();   // SdCard::update + CrashLogger::update off loopTask
     g_bambu.begin();
     g_bambu_cloud.begin();
-    // SNTP — gives the OTA checker a real wall-clock for "last
-    // checked at …" timestamps. Falls back to 0 if WiFi isn't up
-    // yet; the checker handles that.
-    configTime(0, 0, "pool.ntp.org", "time.cloudflare.com");
+    // SNTP + time zone (LocaleConfig). Gives the OTA checker and the
+    // print history a real wall clock. time() stays near 0 until WiFi is
+    // up and the first sync lands; LocaleConfig::clockSet() tells.
+    LocaleConfig::begin();
     g_ota_checker.begin();
     // g_bambu_discovery starts after WiFi is initialised (see below).
 
@@ -357,6 +359,17 @@ void setup() {
             g_store.begin(LittleFS, SPOOLS_PATH_INTERNAL);
             g_store.markBackendIsSd(false);
         }
+    }
+    // Print history: SD when a card is mounted (previews add up), else
+    // internal LittleFS. Independent of the spool-store backend choice.
+    if (g_sd.isMounted()) {
+        {
+            SdLock sdl(5000);
+            if (!SD.exists(SPOOLEASE_SD_DIR)) SD.mkdir(SPOOLEASE_SD_DIR);
+        }
+        g_history.begin(SD, HISTORY_DIR_SD, true);
+    } else {
+        g_history.begin(LittleFS, HISTORY_DIR_INTERNAL, false);
     }
     // Wire push-model observers so any spool / core-weights mutation
     // fans out to all connected WS clients via state.* messages,
@@ -1241,8 +1254,12 @@ struct HomeSnap {
     bool     prnShow;       // show the printer card (connected OR offline-with-name)
     UiAmsSlot slots[5];     UiPrinterSnapshot psnap;
     bool     otaShow;       char otaText[96];
+    UiJobSnapshot job;      // job view (HS_JOB)
+    UiJobReceipt  rcpt;     // end-of-print receipt request (HS_RCPT)
 };
-enum { HS_FOOT, HS_IP, HS_AMS, HS_OTA, HS_N };
+// HS_JOBOPEN carries no data: each bump asks the lvgl task to open the job
+// view (print start, once per job) if Home/job/receipt is on screen.
+enum { HS_FOOT, HS_IP, HS_AMS, HS_OTA, HS_JOB, HS_JOBOPEN, HS_RCPT, HS_N };
 static HomeSnap                  s_hs = {};
 static std::atomic<uint32_t>     s_hsSeq[HS_N];       // bumped by loopTask
 static uint32_t                  s_hsApplied[HS_N];   // lvgl task only
@@ -1298,6 +1315,29 @@ static void _homeUiTimerCb(lv_timer_t*) {
         memcpy(text, s_hs.otaText, sizeof(text)); show = s_hs.otaShow;
         xSemaphoreGive(s_homeMtx);
         ui_set_ota_banner(show, show ? text : nullptr);
+    }
+    if (s_hsSeq[HS_JOB].load() != s_hsApplied[HS_JOB]) {
+        static UiJobSnapshot js;   // lvgl task only; ~400 B kept off its stack
+        xSemaphoreTake(s_homeMtx, portMAX_DELAY);
+        s_hsApplied[HS_JOB] = s_hsSeq[HS_JOB].load();
+        js = s_hs.job;
+        xSemaphoreGive(s_homeMtx);
+        ui_set_job_view(&js);
+        // The job ended while its view was open and no receipt follows
+        // (e.g. printer went offline): don't leave a stale screen up.
+        if (!js.active && ui_job_view_visible()) ui_show_home();
+    }
+    if (s_hsSeq[HS_RCPT].load() != s_hsApplied[HS_RCPT]) {
+        static UiJobReceipt rc;
+        xSemaphoreTake(s_homeMtx, portMAX_DELAY);
+        s_hsApplied[HS_RCPT] = s_hsSeq[HS_RCPT].load();
+        rc = s_hs.rcpt;
+        xSemaphoreGive(s_homeMtx);
+        if (ui_job_may_take_screen()) ui_show_job_receipt(&rc);
+    }
+    if (s_hsSeq[HS_JOBOPEN].load() != s_hsApplied[HS_JOBOPEN]) {
+        s_hsApplied[HS_JOBOPEN] = s_hsSeq[HS_JOBOPEN].load();
+        if (ui_job_may_take_screen()) ui_show_job_view();
     }
 }
 // Call once after ui_init() (setup, loopTask).
@@ -1558,6 +1598,156 @@ static void _refreshHomeAmsPanelImpl() {
     _hsPublishEnd(HS_AMS);
 }
 
+// ── Print job view + receipt (loopTask) ────────────────────────────
+// Same printer as the Home card (first connected). Builds the POD snapshot
+// for the job view, asks for the view once per job at print start (A1), and
+// for the receipt when that printer closes a history record (E1).
+// Symbols the LCD fonts carry ($ is ASCII; build_fonts.sh adds £ ¥ €);
+// any other currency is written as "0.29 CHF".
+static void _fmtMoney(char* buf, size_t n, float v, const String& cur) {
+    const char* sym = cur == "EUR" ? "\xE2\x82\xAC" : cur == "USD" ? "$"
+                    : cur == "GBP" ? "\xC2\xA3"     : cur == "JPY" ? "\xC2\xA5" : nullptr;
+    const int dec = cur == "JPY" ? 0 : 2;
+    if (sym) snprintf(buf, n, "%s%.*f", sym, dec, v);
+    else     snprintf(buf, n, "%.*f %s", dec, v, cur.c_str());
+}
+static uint32_t _rgbOf(const String& hex) {
+    if (hex.length() < 6) return 0;
+    return (uint32_t)strtoul(hex.substring(0, 6).c_str(), nullptr, 16);
+}
+static void _toolLabel(char* buf, size_t n, int tool, const String& mat, int unit, int slot) {
+    char where[12] = "";
+    if (unit == 254) snprintf(where, sizeof(where), " Ext");
+    else if (unit >= 0 && slot >= 0) snprintf(where, sizeof(where), " %d.%d", unit + 1, slot + 1);
+    snprintf(buf, n, "T%d %s%s", tool, mat.length() ? mat.c_str() : "?", where);
+}
+static void _publishReceipt(const String& jobId) {
+    JobRecord r;
+    if (!g_history.get(jobId, r)) return;
+    UiJobReceipt rc = {};
+    snprintf(rc.status, sizeof(rc.status), "%s", r.status.c_str());
+    rc.progress_pct = r.progress;
+    snprintf(rc.name, sizeof(rc.name), "%s", r.name.length() ? r.name.c_str() : "Untitled");
+    char dur[24] = "", g[24], cost[32] = "";
+    uint32_t secs = (r.ended_at > r.started_at && r.started_at) ? r.ended_at - r.started_at : 0;
+    if (secs >= 3600) snprintf(dur, sizeof(dur), "%lu h %02lu m \xE2\x80\xA2 ", (unsigned long)(secs / 3600), (unsigned long)((secs % 3600) / 60));
+    else if (secs)    snprintf(dur, sizeof(dur), "%lu m \xE2\x80\xA2 ", (unsigned long)((secs + 30) / 60));
+    snprintf(g, sizeof(g), "%.1f g", r.grams);
+    if (r.cost >= 0.f) {
+        char m[24];
+        _fmtMoney(m, sizeof(m), r.cost, r.currency);
+        snprintf(cost, sizeof(cost), " \xE2\x80\xA2 %s%s", m, r.cost_partial ? "+" : "");
+    }
+    snprintf(rc.headline, sizeof(rc.headline), "%s%s%s", dur, g, cost);
+    for (const auto& t : r.tools) {
+        if (rc.n_lines >= UI_JOB_TOOLS) break;
+        auto& ln = rc.lines[rc.n_lines++];
+        ln.color_rgb = _rgbOf(t.color);
+        char lbl[24], m[24] = "";
+        _toolLabel(lbl, sizeof(lbl), t.tool, t.material, t.ams_unit, t.slot);
+        if (t.cost >= 0.f) _fmtMoney(m, sizeof(m), t.cost, r.currency);
+        snprintf(ln.text, sizeof(ln.text), "%s  %.1f g  %s", lbl, t.grams, m);
+    }
+    _hsPublishBegin();
+    s_hs.rcpt = rc;
+    _hsPublishEnd(HS_RCPT);
+}
+static void _refreshJobView() {
+    static uint32_t s_lastHash = 0, s_lastMs = 0, s_closeSeq = 0;
+    static bool s_valid = false, s_closeInit = false;
+    static String s_openedFor;   // job id the view auto-opened for (A1: once per job)
+    static BambuPrinter::LiveJobTool s_tools[16];   // Strings; kept off loopTask's stack
+
+    BambuPrinter* p = nullptr;
+    for (const auto& pp : g_bambu.printers()) {
+        if (pp && pp->state().link == BambuLinkState::Connected) { p = pp.get(); break; }
+    }
+
+    // Receipt: a close on the LCD printer since the last tick.
+    if (p) {
+        if (!s_closeInit) { s_closeSeq = p->jobCloseSeq(); s_closeInit = true; }
+        if (p->jobCloseSeq() != s_closeSeq) {
+            s_closeSeq = p->jobCloseSeq();
+            _publishReceipt(p->lastClosedJobId());
+        }
+    }
+
+    const PrinterState* st = p ? &p->state() : nullptr;
+    const bool active = st && (st->gcode_state == "RUNNING" || st->gcode_state == "PAUSE" ||
+                               st->gcode_state == "PREPARE");
+    const String jobId = p ? p->currentJobId() : String();
+
+    uint32_t h = 2166136261u;
+    _fnvV(h, active);
+    if (active) {
+        _fnvS(h, jobId); _fnvS(h, st->gcode_state); _fnvS(h, st->subtask_name);
+        _fnvV(h, st->progress_pct); _fnvV(h, st->remaining_min);
+        _fnvV(h, st->layer_num); _fnvV(h, st->total_layers);
+        _fnvV(h, p->lastAnalysis().valid); _fnvV(h, g_store.generation());
+        _fnvV(h, LocaleConfig::nowEpoch() / 60);
+    }
+    uint32_t now = millis();
+    if (s_valid && h == s_lastHash && (now - s_lastMs) < kLcdSafetyMs) return;
+    s_valid = true; s_lastHash = h; s_lastMs = now;
+
+    static UiJobSnapshot js;
+    js = UiJobSnapshot{};
+    js.active = active;
+    js.progress_pct = -1;
+    js.remaining_min = -1;
+    js.layer_num = -1;
+    if (active) {
+        String name = st->subtask_name;
+        if (name.endsWith(".3mf")) name.remove(name.length() - 4);
+        const int plate = p->lastAnalysis().valid ? p->lastAnalysis().plate : -1;
+        if (plate > 0) snprintf(js.title, sizeof(js.title), "%s \xE2\x80\xA2 plate %d", name.length() ? name.c_str() : "Print", plate);
+        else           snprintf(js.title, sizeof(js.title), "%s", name.length() ? name.c_str() : "Print");
+        snprintf(js.state, sizeof(js.state), "%s", st->gcode_state.c_str());
+        js.progress_pct  = st->progress_pct;
+        js.remaining_min = st->remaining_min;
+        js.layer_num     = st->layer_num;
+        js.total_layers  = st->total_layers;
+        if (st->remaining_min >= 0 && LocaleConfig::nowEpoch()) {
+            String e = LocaleConfig::hhmm(LocaleConfig::nowEpoch() + (uint32_t)st->remaining_min * 60);
+            snprintf(js.ends_at, sizeof(js.ends_at), "%s", e.c_str());
+        }
+        const int n = p->liveJobTools(s_tools, 16);
+        js.analysed = n > 0;
+        float costNow = 0.f, costAll = 0.f;
+        bool anyRate = false, allRate = true;
+        for (int i = 0; i < n; ++i) {
+            const auto& t = s_tools[i];
+            if (t.rate >= 0.f) { costNow += t.used_g * t.rate; costAll += t.total_g * t.rate; anyRate = true; }
+            else allRate = false;
+            if (i < UI_JOB_TOOLS) {
+                UiJobTool& u = js.tools[js.n_tools++];
+                _toolLabel(u.label, sizeof(u.label), t.tool, t.material, t.ams_unit, t.slot);
+                u.color_rgb = _rgbOf(t.color);
+                u.used_g    = t.used_g;
+                u.total_g   = t.total_g;
+            }
+        }
+        js.more_tools = n > UI_JOB_TOOLS ? n - UI_JOB_TOOLS : 0;
+        if (anyRate) {
+            char a[24], b[24];
+            const String cur = LocaleConfig::currency();
+            _fmtMoney(a, sizeof(a), costNow, cur);
+            _fmtMoney(b, sizeof(b), costAll, cur);
+            snprintf(js.cost_line, sizeof(js.cost_line), "%s so far of %s%s", a, b, allRate ? "" : "+");
+        }
+    }
+    _hsPublishBegin();
+    s_hs.job = js;
+    _hsPublishEnd(HS_JOB);
+
+    // A1: open the view once per job, when the history record appears.
+    if (active && jobId.length() && jobId != s_openedFor) {
+        s_openedFor = jobId;
+        _hsPublishBegin();
+        _hsPublishEnd(HS_JOBOPEN);
+    }
+}
+
 // Combined OTA-pending banner refresh. Reads the console's own pending
 // state from g_ota_checker plus the cached scale push (g_scale.scaleOtaPending)
 // and reflects either / both on the LCD home screen. Hides the banner when
@@ -1678,6 +1868,7 @@ void loop() {
         _lastAmsRefresh = millis();
         if (_keepScreenAwake()) ConsoleDisplay::wake();
         LAT_STEP(S_AMS_PANEL, "ams_panel", _refreshHomeAmsPanel());
+        _refreshJobView();
         LAT_STEP(S_HOME_FOOT, "home_foot", _refreshHomeFooter());
         LAT_STEP(S_OTA_BANNER, "ota_banner", _refreshOtaBanner());
 

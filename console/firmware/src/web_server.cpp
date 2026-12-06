@@ -1,4 +1,5 @@
 #include "web_server.h"
+#include "web_history.h"
 #include "loop_stat.h"
 #include <map>
 #include <memory>
@@ -549,6 +550,7 @@ void ConsoleWebServer::_setupRoutes() {
     // log file, not the in-RAM ring head.
     SpoolhardCommonRoutes::setHeapExtra(LoopStat::toJson);
     SpoolhardCommonRoutes::registerAll(_server);
+    registerHistoryRoutes(_server);   // /api/history*, /api/locale
 
     _server.on(AsyncURIMatcher::exact("/api/wifi-status"), HTTP_GET, [this](AsyncWebServerRequest* req) {
         _handleWifiStatus(req);
@@ -3559,6 +3561,8 @@ static void serializePrinter(JsonObject out, const PrinterConfig& cfg, const Bam
     st["subtask_name"]  = s.subtask_name;
     st["gcode_file"]    = s.gcode_file;
     st["progress_pct"]  = s.progress_pct;
+    st["remaining_min"] = s.remaining_min;
+    if (p->currentJobId().length()) st["job_id"] = p->currentJobId();
     st["layer_num"]     = s.layer_num;
     st["total_layers"]  = s.total_layers;
     st["bed_temp"]      = s.bed_temp;

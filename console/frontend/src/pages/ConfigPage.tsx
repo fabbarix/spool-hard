@@ -13,6 +13,7 @@ import { BambuSigningSection } from '../components/config/BambuSigningSection';
 import { DirectUploadSection } from '../components/config/DirectUploadSection';
 import { DeviceControlSection } from '@spoolhard/ui/components/DeviceControlSection';
 import { DisplaySection } from '../components/config/DisplaySection';
+import { LocaleSection } from '../components/config/LocaleSection';
 import { QuickWeightsSection } from '../components/config/QuickWeightsSection';
 import { CalibrationPresetsSection } from '../components/config/CalibrationPresetsSection';
 import { FilamentsDbSection } from '../components/config/FilamentsDbSection';
@@ -67,6 +68,7 @@ export function ConfigPage() {
             <DeviceNameSection />
             <WifiSection />
             <DisplaySection />
+            <LocaleSection />
           </SettingsGroup>
         )}
 

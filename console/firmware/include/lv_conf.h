@@ -104,7 +104,7 @@
  * in console/firmware/src). Re-enable the specific widget if the UI grows
  * one. */
 #define LV_USE_ANIMIMG      0
-#define LV_USE_ARC          0
+#define LV_USE_ARC          1   /* print job view progress ring */
 #define LV_USE_ARCLABEL     0
 #define LV_USE_BUTTONMATRIX 0
 #define LV_USE_CALENDAR     0

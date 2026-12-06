@@ -411,3 +411,54 @@ void ui_set_destination_callback(ui_dest_cb_t cb);
 void ui_show_destination(const char* printer_name, const UiAmsSlot* slots);
 // One-line message under the buttons (errors such as "scan expired"); "" clears.
 void ui_destination_set_notice(const char* text);
+
+// ── Print job view + end-of-print receipt (ui_job.cpp) ───────────────
+// Built by ui_init(). Data comes from loopTask as POD snapshots, applied on
+// the lvgl task by main.cpp's home-UI timer (no Strings cross tasks).
+// "< Home" only hides the view; the printer header on Home ("Job >") reopens
+// it while a job is active.
+struct UiJobTool {
+    char     label[24];     // "T1 PETG 1.2"
+    uint32_t color_rgb;     // 0 = unknown
+    float    used_g;        // billed so far
+    float    total_g;       // whole print (analysis)
+};
+#define UI_JOB_TOOLS 4
+struct UiJobSnapshot {
+    bool  active;              // a print is running / paused on the LCD printer
+    char  title[64];           // "ShelfLabels · plate 1"
+    char  state[16];           // "RUNNING" | "PAUSE" | "PREPARE" ...
+    int   progress_pct;        // -1 unknown
+    int   remaining_min;       // -1 unknown
+    char  ends_at[8];          // "14:35" console local, "" unknown
+    int   layer_num;           // -1 unknown
+    int   total_layers;
+    bool  analysed;            // tools[] are valid
+    char  cost_line[48];       // "0.10 EUR so far of 0.29", "" when no price known
+    int   n_tools;             // <= UI_JOB_TOOLS
+    int   more_tools;          // tools not shown
+    UiJobTool tools[UI_JOB_TOOLS];
+};
+// lvgl task (or with lv_lock). Updates the view and the Home "Job >" cue.
+void ui_set_job_view(const UiJobSnapshot* snap);
+void ui_show_job_view();
+bool ui_job_view_visible();
+
+struct UiJobReceipt {
+    char status[16];           // "finished" | "failed" | "cancelled" | "interrupted"
+    int  progress_pct;
+    char name[48];
+    char headline[64];         // "33 m · 13.3 g · 0.29 EUR"
+    int  n_lines;              // <= UI_JOB_TOOLS
+    struct { uint32_t color_rgb; char text[48]; } lines[UI_JOB_TOOLS];
+};
+// Shows the receipt until Done (or ~5 min, then Home).
+void ui_show_job_receipt(const UiJobReceipt* r);
+// True while Home, the job view or the receipt is the active screen: the
+// only screens an automatic job-view/receipt switch may replace.
+bool ui_job_may_take_screen();
+
+// internal (ui.cpp <-> ui_job.cpp)
+void ui_job_build();
+void ui_home_set_job_cue(bool show);
+bool ui_home_visible();
