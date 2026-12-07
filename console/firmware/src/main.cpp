@@ -99,21 +99,22 @@ static int    g_lastSlotIdx = -1;
 // touch PendingAms or the active-spool context trackers, so callers can use
 // this both to open the screen after a tag scan AND to refresh it after a
 // weight capture without reshuffling state.
+static int _resolveCoreWeight(const SpoolRecord& rec);   // below
 static void showSpoolDetail(const SpoolRecord& rec) {
     String title = rec.brand.length() ? rec.brand : String("Unknown");
     if (rec.material_type.length()) title += " " + rec.material_type;
-    String subtitle = rec.color_name.length() ? rec.color_name : String("");
-    if (subtitle.length()) subtitle += "  " LV_SYMBOL_BULLET "  ";
-    subtitle += "tag " + rec.tag_id;
+    // Colour only: the tag id is in the screen's info strip.
+    String subtitle = rec.color_name;
     ui_show_spool(rec.id.c_str(),
                   title.c_str(),
                   subtitle.c_str(),
                   rec.color_code.c_str(),
                   rec.weight_current,
                   rec.weight_advertised,
-                  rec.weight_core,
+                  _resolveCoreWeight(rec),   // what Save subtracts
                   rec.weight_new,
-                  (int)rec.consumed_since_weight);
+                  (int)rec.consumed_since_weight,
+                  rec.tag_id.c_str());
     // Seed the live-weight strip from the cached scale reading so the user
     // doesn't see a stale "--" until the next scale state change.
     if (g_scale.lastWeightMs() > 0) {
@@ -494,7 +495,7 @@ void setup() {
         showSpoolDetail(rec);
         g_scale.requestCurrentWeight();
         PendingAms::arm(rec.id);
-        ui_set_spool_ams_status(LV_SYMBOL_REFRESH "  AMS: waiting for load…");
+        ui_set_spool_ams_state(UI_AMS_WAITING);
         // Mirror the active-spool context the existing-tag path sets up
         // so the scale button + auto-close timers behave identically for
         // a freshly-created spool as for a rescanned one.
@@ -654,7 +655,7 @@ void setup() {
             // push this spool's tray metadata there, and persist the slot
             // mapping in the per-printer override table.
             PendingAms::arm(rec.id);
-            ui_set_spool_ams_status(LV_SYMBOL_REFRESH "  AMS: waiting for load…");
+            ui_set_spool_ams_state(UI_AMS_WAITING);
 
             // Active-spool context: the scale button can now "capture current
             // weight" on this spool, and the screen stays open until EITHER
@@ -733,7 +734,7 @@ void setup() {
                 // showSpoolDetail calls ui_show_spool which resets the
                 // AMS status line; restore the "waiting for load…" hint
                 // so the user doesn't think the latch got cleared.
-                ui_set_spool_ams_status(LV_SYMBOL_REFRESH "  AMS: waiting for load…");
+                ui_set_spool_ams_state(UI_AMS_WAITING);
                 // Briefly flash the freshly-captured weight so the user's
                 // eye is drawn to the number that just changed.
                 ui_flash_spool_current();
@@ -750,7 +751,7 @@ void setup() {
     // BambuPrinter notifies us when a scanned spool has just been auto-
     // assigned to an AMS tray. Schedule an auto-close of the spool-detail
     // screen so the user sees the confirmation banner briefly (already
-    // applied in ui_set_spool_ams_status) before returning home.
+    // applied in ui_set_spool_ams_state) before returning home.
     BambuPrinter::setOnSpoolAssigned([](const String& spool_id,
                                         const String& printer,
                                         int ams_unit, int slot_id) {
@@ -793,7 +794,7 @@ void setup() {
             // unchanged — the confirm flow doesn't extend nor
             // shrink the load window.
             showSpoolDetail(rec);
-            ui_set_spool_ams_status(LV_SYMBOL_REFRESH "  AMS: waiting for load…");
+            ui_set_spool_ams_state(UI_AMS_WAITING);
         } else {
             g_activeSpoolId = "";
             g_spoolAutoCloseAt = 0;
@@ -842,11 +843,11 @@ void setup() {
                 if (pp && pp->state().link == BambuLinkState::Connected) { bp = pp.get(); break; }
             }
             if (!bp) {
-                ui_set_spool_ams_status(LV_SYMBOL_WARNING "  No printer connected");
+                ui_set_spool_ams_state(UI_AMS_FAILED);
                 return;
             }
             if (PendingAms::peek().isEmpty()) {
-                ui_set_spool_ams_status(LV_SYMBOL_WARNING "  Scan expired - rescan tag");
+                ui_set_spool_ams_state(UI_AMS_FAILED);
                 return;
             }
             g_destPrinterSerial = bp->config().serial;
@@ -898,7 +899,7 @@ void setup() {
             // value immediately. AMS latch stays armed.
             g_store.findById(String(spool_id), rec);
             showSpoolDetail(rec);
-            ui_set_spool_ams_status(LV_SYMBOL_REFRESH "  AMS: waiting for load…");
+            ui_set_spool_ams_state(UI_AMS_WAITING);
             ui_flash_spool_current();
         }
     });
@@ -913,7 +914,7 @@ void setup() {
         if (idx < 0) {
             if (have) {
                 showSpoolDetail(rec);
-                ui_set_spool_ams_status(LV_SYMBOL_REFRESH "  AMS: waiting for load…");
+                ui_set_spool_ams_state(UI_AMS_WAITING);
             } else {
                 ui_show_home();
             }
@@ -930,9 +931,9 @@ void setup() {
                  spool_id.c_str(), unit, slot);
             if (have) showSpoolDetail(rec); else ui_show_home();
             // BambuPrinter publishes the AMS setting from loopTask, then
-            // ui_set_spool_ams_status + the onSpoolAssigned hook (auto-close
+            // ui_set_spool_ams_state + the onSpoolAssigned hook (auto-close
             // after 2.5 s) take over.
-            if (have) ui_set_spool_ams_status(LV_SYMBOL_REFRESH "  Sending to printer…");
+            if (have) ui_set_spool_ams_state(UI_AMS_SENDING);
             break;
         case BambuPrinter::ClaimResult::NothingPending:
             ui_destination_set_notice("Scan expired - rescan the tag"); break;
@@ -1995,7 +1996,7 @@ void loop() {
         (int32_t)(millis() - g_activeSpoolExpiresAt) >= 0) {
         Serial.printf("[Spool] AMS load timeout for %s — closing screen\n",
                       g_activeSpoolId.c_str());
-        ui_set_spool_ams_status(LV_SYMBOL_CLOSE "  AMS: timed out");
+        ui_set_spool_ams_state(UI_AMS_FAILED);
         g_activeSpoolId = "";
         g_activeSpoolExpiresAt = 0;
         // Brief dwell so the user sees the "timed out" text before the

@@ -619,6 +619,26 @@ function behind `POST /api/printers/<serial>/claim-pending`; the MQTT publish
 still happens on loopTask via `_maybeAssignPendingSpool`. LVGL callbacks run
 on the `lvgl` task, so they must only validate/queue, never publish or block.
 
+**Spool screen** (`build_spool` in ui.cpp, design "F2"): header = swatch +
+name | scale chip (same icons as the home strip) | AMS chip | Close (X, 48x44).
+Weight card (design "G1": labels top-left, values centred in each half):
+"Saved" (weight_current, 36pt amber; below it a centred bar + "4%" = share of
+advertised left, red <10%, amber <25%) beside "On scale" (net = gross - core,
+36pt teal `COL_SCALE_VAL`; "-- g" / settling in muted teal `COL_SCALE_NONE`)
+with the gross reading centred below and a delta tag top-right ("+5 g" orange
+/ "same" green).
+Header subtitle = colour name only. Info strip: icon + value, no text labels:
+tag (tag icon) / core (reel) / used since weigh (printer with a part on the bed); advertised
+only drives the bar. No hint line when the scale is empty. Buttons: **Save <net> g** (orange
+= differs from saved, plain = same; opens the weight-confirm screen),
+**Core <gross> g** (reel icon, always save-orange when enabled; stores
+weight_core directly), **Load into slot**. Both captures are disabled until the
+scale is stable. `ui_show_spool`'s `weight_core` is `_resolveCoreWeight()` (record
+or learned core), the same value the Save path subtracts. The AMS status is an
+icon state, `ui_set_spool_ams_state(UI_AMS_WAITING|SENDING|LOADED|FAILED|NONE)`
+(amber arrow bobbing / blue / green check / red cross), not text. Chip and
+button icons come from `build_scale_icons.py` (`SMALL` set, LCD only).
+
 **New-tag wizard colour step** (`ui_wizard.cpp`, `kColors`): fixed 15-swatch
 palette (3 x 5, 84x52 px, name inside, black/white text by higher WCAG contrast), sets
 `color_name` + `color_code` (uppercase RRGGBB). Shown after the filament pick

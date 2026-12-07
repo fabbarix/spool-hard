@@ -1348,16 +1348,9 @@ bool BambuPrinter::_maybeAssignPendingSpool(int ams_unit, int slot_id) {
         _cfg = cfg_copy;  // keep our resolver in sync
     }
 
-    // Surface the result on the spool screen's AMS line so the user gets
-    // confirmation. UI will clear the line on the next screen transition.
-    char buf[64];
-    const char* pname = _cfg.name.length() ? _cfg.name.c_str() : _cfg.serial.c_str();
-    if (ams_unit == 254) {
-        snprintf(buf, sizeof(buf), LV_SYMBOL_OK "  AMS " LV_SYMBOL_RIGHT " %s external", pname);
-    } else {
-        snprintf(buf, sizeof(buf), LV_SYMBOL_OK "  AMS " LV_SYMBOL_RIGHT " %s slot %d", pname, slot_id);
-    }
-    ui_set_spool_ams_status(buf);
+    // Confirm on the spool screen's AMS chip (green check); the slot is in
+    // the log line below and on the dashboard.
+    ui_set_spool_ams_state(UI_AMS_LOADED);
 
     // Notify main.cpp so the LCD's spool-detail screen can dismiss itself
     // shortly after the user sees the confirmation — no second interaction

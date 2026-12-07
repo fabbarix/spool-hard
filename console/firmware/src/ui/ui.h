@@ -131,27 +131,39 @@ void ui_set_spool_callback(spool_cb_t cb);
 // Populate and show the spool screen. `spool_id` is forwarded verbatim to
 // the button callback. Pass -1 for any weight field that isn't known yet
 // (it'll render as "--"). `color_hex` should be 6 or 8 hex chars without
-// the leading `#`; pass "" for "no color".
+// the leading `#`; pass "" for "no color". `weight_core` is the core used to
+// turn the scale reading into net filament (the record's, else the learned
+// one; <= 0 = unknown, then Save is off): the same value the Save path uses.
 void ui_show_spool(const char* spool_id,
                    const char* title,       // e.g. "Bambu PLA"
-                   const char* subtitle,    // e.g. "Silver · tag AB:CD…"
+                   const char* subtitle,    // e.g. "Silver" (colour name)
                    const char* color_hex,
                    int  weight_current,
                    int  weight_advertised,
                    int  weight_core,
                    int  weight_new,
-                   int  consumed_since_weight);
+                   int  consumed_since_weight,
+                   const char* tag_id);     // shown in the info strip
 
-// Drive the live scale-weight readout on the spool screen. Called from
-// scale_link's onWeight callback while the screen is visible — other
-// screens ignore it.
+// Drive the live scale readout on the spool screen (gross grams + the scale
+// link state: "new"/"stable"/"unstable"/"removed"/"uncalibrated"/null). It
+// sets the scale chip, the on-scale net weight, the difference from the saved
+// weight and the "Save <n> g" / "Core <n> g" buttons. Called from scale_link's
+// onWeight callback while the screen is visible — other screens ignore it.
 void ui_set_spool_live_weight(float grams, const char* state);
 
-// Drive the AMS auto-assignment status line on the spool screen. Null or
-// empty text hides the line. Called from main.cpp when a tag scan arms the
-// PendingAms latch, and from BambuPrinter when it pushes the pending spool
-// metadata to a printer's AMS slot.
-void ui_set_spool_ams_status(const char* text);
+// AMS auto-assignment status on the spool screen, shown as an icon chip in
+// the header (colour + icon only). Called from main.cpp when a tag scan arms
+// the PendingAms latch, and from BambuPrinter when it pushes the pending
+// spool to a printer's AMS slot.
+typedef enum {
+    UI_AMS_NONE    = 0,   // chip hidden
+    UI_AMS_WAITING = 1,   // amber, arrow dropping into the tray
+    UI_AMS_SENDING = 2,   // blue, arrow towards the tray
+    UI_AMS_LOADED  = 3,   // green check
+    UI_AMS_FAILED  = 4,   // red cross: no printer / scan expired / timed out
+} ui_ams_state_t;
+void ui_set_spool_ams_state(ui_ams_state_t state);
 
 // Briefly pulse the spool-screen weight_current label so the user sees it
 // was just updated — invoked from main.cpp after a successful scale-button
