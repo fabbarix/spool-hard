@@ -8,6 +8,19 @@ New entries are appended automatically by `scripts/update_changelog.sh`,
 which pulls commit subjects from `git log <previous-tag>..HEAD` and drops
 anything tagged `[chore]`. See the script header for the full release flow.
 
+## [0.20.1] - 2026-12-07
+
+**Changes**
+
+- Console LCD spool screen redesigned. The saved weight and the net weight on
+  the scale sit side by side, with the gross reading and the difference below.
+  The scale and AMS status are coloured icons in the header, next to a Close
+  button. Tag, core weight and filament used since the last weigh share one
+  icon strip.
+- New **Core <g>** button saves the empty-spool (core) weight straight from the
+  scale. **Save** turns orange when the scale reading differs from the saved
+  weight.
+
 ## [0.20.0] - 2026-12-06
 
 **New**
