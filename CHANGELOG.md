@@ -8,6 +8,21 @@ New entries are appended automatically by `scripts/update_changelog.sh`,
 which pulls commit subjects from `git log <previous-tag>..HEAD` and drops
 anything tagged `[chore]`. See the script header for the full release flow.
 
+## [0.20.2] - 2026-12-12
+
+**Changes**
+
+- Console LCD print job screen redesigned. Three cards across the top: time
+  left with the progress bar, end time and layer; nozzle, bed and chamber
+  temperatures in Now / Target columns (orange while still heating) with the
+  speed mode; and part, aux and chamber fan speeds. The filament card lists
+  each tool's grams in Used / Total / Spool columns, where Spool is what is
+  left on the mapped spool, shown in red with "!" when it is less than the
+  rest of the print needs.
+- The back button is a compact chevron.
+- `/api/printers` state now also reports nozzle and bed targets, chamber
+  temperature, speed level and fan speeds.
+
 ## [0.20.1] - 2026-12-07
 
 **Changes**
