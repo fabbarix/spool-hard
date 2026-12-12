@@ -116,6 +116,17 @@ SMALL = {
                    '<path d="M9.5 7.5v3.5h5V7.5"/><path d="M12 11v1"/>'
                    '<rect x="8.5" y="13.5" width="7" height="4" rx="0.8" fill="currentColor" stroke="none"/>'
                    '<path d="M6 17.5h12"/>'),
+    # Print job view: temperature rows + layer count (18 px).
+    "nozzle":     (18, "0 0 24 24", 2.2,
+                   '<rect x="6" y="3" width="12" height="9" rx="1.5"/><path d="M9 12h6l-1.5 5h-3z"/><path d="M12 17v3"/>'),
+    "bed":        (18, "0 0 24 24", 2.2,
+                   '<rect x="3" y="16" width="18" height="4" rx="1"/>'
+                   '<path d="M7 13c0-1.5 1.5-1.5 1.5-3S7 8.5 7 7M12 13c0-1.5 1.5-1.5 1.5-3S12 8.5 12 7M17 13c0-1.5 1.5-1.5 1.5-3S17 8.5 17 7"/>'),
+    "chamber":    (18, "0 0 24 24", 2.2,
+                   '<rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M12 7v6.5"/><circle cx="12" cy="16" r="2.2"/>'),
+    "speed":      (18, "0 0 24 24", 2.2, '<path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4.5-5"/>'),
+    "layers":     (16, "0 0 24 24", 2.2, '<path d="M12 3l9 5-9 5-9-5z"/><path d="M3 12.5l9 5 9-5"/>'),
+    "fan":        (18, "0 0 24 24", 2.0, '<circle cx="12" cy="12" r="2"/><path d="M12 10c-1-3 0-6 3-7 2 2 1 5-1 7M14 12c3-1 6 0 7 3-2 2-5 1-7-1M12 14c1 3 0 6-3 7-2-2-1-5 1-7M10 12c-3 1-6 0-7-3 2-2 5-1 7 1"/>'),
 }
 
 

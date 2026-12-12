@@ -180,6 +180,16 @@ struct PrinterState {
     int     total_layers = -1;
     float   bed_temp     = 0.f;
     float   nozzle_temp  = 0.f;
+    float   bed_target    = -1.f;      // bed_target_temper; -1 = not reported
+    float   nozzle_target = -1.f;      // nozzle_target_temper
+    float   chamber_temp  = -1000.f;   // chamber_temper (X1) / device.ctc.info.temp (H2); -1000 = none
+    int     speed_level   = 0;         // spd_lvl: 1 silent, 2 standard, 3 sport, 4 ludicrous; 0 = unknown
+    // Fan speeds in percent, -1 unknown: H2 `device.airduct.parts[]`
+    // (func 0 part / 1 aux / 2 chamber, state %), else the legacy 0..15
+    // `cooling_fan_speed` / `big_fan1_speed` / `big_fan2_speed` strings.
+    int     fan_part      = -1;
+    int     fan_aux       = -1;
+    int     fan_chamber   = -1;
     int     active_tray  = -1;      // tray_now
     AmsUnit ams[4];                 // up to 4 AMS units on H2D; only ams[0] on X1/P1
     int     ams_count    = 0;
@@ -291,6 +301,7 @@ public:
         int    ams_unit, slot;
         String material, color;
         float  used_g, total_g, rate;
+        float  spool_left_g;   // grams left on the mapped spool, -1 unknown
     };
     int liveJobTools(LiveJobTool* out, int max) const;
     bool  analysisInProgress() const      { return _analysisInProgress; }

@@ -430,23 +430,31 @@ void ui_destination_set_notice(const char* text);
 // "< Home" only hides the view; the printer header on Home ("Job >") reopens
 // it while a job is active.
 struct UiJobTool {
-    char     label[24];     // "T1 PETG 1.2"
+    char     name[20];      // "T1 PETG"
+    char     slot[8];       // "1.2" | "Ext" | ""
     uint32_t color_rgb;     // 0 = unknown
     float    used_g;        // billed so far
     float    total_g;       // whole print (analysis)
+    float    spool_g;       // grams left on the mapped spool, -1 unknown
 };
 #define UI_JOB_TOOLS 4
 struct UiJobSnapshot {
     bool  active;              // a print is running / paused on the LCD printer
-    char  title[64];           // "ShelfLabels · plate 1"
+    char  title[64];           // job name ("ShelfLabels")
+    int   plate;               // -1 unknown
     char  state[16];           // "RUNNING" | "PAUSE" | "PREPARE" ...
     int   progress_pct;        // -1 unknown
     int   remaining_min;       // -1 unknown
     char  ends_at[8];          // "14:35" console local, "" unknown
     int   layer_num;           // -1 unknown
     int   total_layers;
+    // Temperatures in whole degrees; INT16_MIN = not reported.
+    int16_t nozzle_c, nozzle_target_c, bed_c, bed_target_c, chamber_c;
+    int   speed_level;         // 1 silent .. 4 ludicrous, 0 unknown
+    int   fan_part, fan_aux, fan_chamber;   // percent, -1 unknown
+    char  cost_now[20];        // "$0.03", "" when no price known
+    char  cost_all[24];        // "$0.07" ("+" appended when a tool has no price)
     bool  analysed;            // tools[] are valid
-    char  cost_line[48];       // "0.10 EUR so far of 0.29", "" when no price known
     int   n_tools;             // <= UI_JOB_TOOLS
     int   more_tools;          // tools not shown
     UiJobTool tools[UI_JOB_TOOLS];

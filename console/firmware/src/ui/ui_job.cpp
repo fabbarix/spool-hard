@@ -1,14 +1,23 @@
-// Print job view ("Ring + tool bars") and the end-of-print receipt.
+// Print job view (design "K2-A + fans") and the end-of-print receipt.
 //
 // Job view, 480 x 320:
-//   y=  4.. 48  [< Home] 104x44 button, title (22pt) x=124..468
-//   y= 60..184  progress ring 124 px (percent 28pt inside)
-//               right column x=152..468: time left (28pt), ends/layer (16pt),
-//               state (16pt), cost (18pt)
-//   y=196..316  up to 4 tool rows of 30 px: swatch, label, bar, grams
-// Receipt: status (28pt, coloured), name, headline (22pt), one line per
-// spool (16pt), Done (44 px). Both follow the LCD rules: text >= 16pt,
-// touch targets >= 44 px, labels sized before alignment.
+//   y=  4.. 48  back (44x44, chevron only), title 18pt + subtitle 16pt
+//               ("Plate 1 . Printing . $0.05 of $0.11", recoloured)
+//   y= 58..178  time card x=12 w136: time left (28pt), bar + percent (18pt
+//               teal), "Ends hh:mm", layers icon + "14 / 34".
+//               temps card x=156 w152: icon rows with Now / Target columns
+//               for nozzle, bed, chamber; speed mode. Current temp orange
+//               while > 3 deg from target.
+//               fans card x=316 w152: Part / Aux / Chamber percent (muted
+//               at 0%).
+//   y=186..312  filament card: "Filament (g)" | Used | Total | Spool
+//               headings, up to 4 rows of 22 px: swatch, "T0 PLA 1.1", bar,
+//               used, total, grams left on the spool (red + "!" when that
+//               is less than the rest of the print needs).
+// Numbers sit in right-aligned columns (no "/"): the column says what the
+// second number is. Receipt: status (28pt, coloured), name, headline (22pt),
+// one line per spool (16pt), Done (44 px). LCD rules: text >= 16pt, touch
+// targets >= 44 px, label widths set before alignment.
 #include "ui.h"
 #include "fonts/spoolhard_fonts.h"
 #include <Arduino.h>
@@ -26,21 +35,42 @@
 #define COL_TEXT_MUTED  lv_color_hex(0xa9b8cc)
 #define COL_OK          lv_color_hex(0x2dd4bf)
 #define COL_ERR         lv_color_hex(0xf87171)
+#define COL_PROGRESS    lv_color_hex(0x2dd4bf)
+#define COL_HEAT        lv_color_hex(0xfb923c)
+#define COL_GOOD        lv_color_hex(0x22c55e)
+#define COL_TRACK       lv_color_hex(0x2a3348)
+#define COL_HEX_MUTED   "a9b8cc"
+
+LV_IMAGE_DECLARE(scale_icon_nozzle);
+LV_IMAGE_DECLARE(scale_icon_bed);
+LV_IMAGE_DECLARE(scale_icon_chamber);
+LV_IMAGE_DECLARE(scale_icon_speed);
+LV_IMAGE_DECLARE(scale_icon_layers);
+LV_IMAGE_DECLARE(scale_icon_fan);
 
 static lv_obj_t* s_job          = nullptr;
 static lv_obj_t* s_job_title    = nullptr;
-static lv_obj_t* s_job_arc      = nullptr;
+static lv_obj_t* s_job_sub      = nullptr;   // plate . state . cost (recolour)
 static lv_obj_t* s_job_pct      = nullptr;
 static lv_obj_t* s_job_left     = nullptr;
+static lv_obj_t* s_job_bar      = nullptr;
 static lv_obj_t* s_job_ends     = nullptr;
-static lv_obj_t* s_job_state    = nullptr;
-static lv_obj_t* s_job_cost     = nullptr;
+static lv_obj_t* s_job_layer    = nullptr;
+static lv_obj_t* s_job_layer_ico = nullptr;
+enum { TR_NOZZLE, TR_BED, TR_CHAMBER, TR_SPEED, TR_N };
+static lv_obj_t* s_job_tnow[TR_N] = {nullptr};
+static lv_obj_t* s_job_ttgt[TR_N] = {nullptr};
+enum { FR_PART, FR_AUX, FR_CHAMBER, FR_N };
+static lv_obj_t* s_job_fan[FR_N] = {nullptr};
 static lv_obj_t* s_job_hint     = nullptr;   // "Reading the print file..."
 static lv_obj_t* s_job_row[UI_JOB_TOOLS]   = {nullptr};
 static lv_obj_t* s_job_sw[UI_JOB_TOOLS]    = {nullptr};
 static lv_obj_t* s_job_lbl[UI_JOB_TOOLS]   = {nullptr};
-static lv_obj_t* s_job_bar[UI_JOB_TOOLS]   = {nullptr};
-static lv_obj_t* s_job_g[UI_JOB_TOOLS]     = {nullptr};
+static lv_obj_t* s_job_bar_t[UI_JOB_TOOLS] = {nullptr};
+static lv_obj_t* s_job_used[UI_JOB_TOOLS]  = {nullptr};
+static lv_obj_t* s_job_tot[UI_JOB_TOOLS]   = {nullptr};
+static lv_obj_t* s_job_spool[UI_JOB_TOOLS] = {nullptr};
+static lv_obj_t* s_job_short[UI_JOB_TOOLS] = {nullptr};
 
 static lv_obj_t* s_rcpt          = nullptr;
 static lv_obj_t* s_rcpt_status   = nullptr;
@@ -90,73 +120,142 @@ static void set_swatch(lv_obj_t* s, uint32_t rgb) {
 
 static void on_home(lv_event_t*) { ui_show_home(); }
 
+static lv_obj_t* card(lv_obj_t* p, int x, int y, int w, int h) {
+    lv_obj_t* c = lv_obj_create(p);
+    lv_obj_set_pos(c, x, y);
+    lv_obj_set_size(c, w, h);
+    lv_obj_set_style_radius(c, 10, 0);
+    lv_obj_set_style_bg_color(c, COL_CARD, 0);
+    lv_obj_set_style_bg_opa(c, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(c, COL_BORDER, 0);
+    lv_obj_set_style_border_width(c, 1, 0);
+    lv_obj_set_style_pad_all(c, 0, 0);
+    lv_obj_clear_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_clear_flag(c, LV_OBJ_FLAG_CLICKABLE);
+    return c;
+}
+
+// Fixed-width label at (x, y); right-aligned text when `right`.
+static lv_obj_t* cell(lv_obj_t* p, int x, int y, int w, lv_color_t c, const lv_font_t* f, bool right) {
+    lv_obj_t* l = label(p, "", c, f);
+    lv_obj_set_width(l, w);
+    lv_label_set_long_mode(l, LV_LABEL_LONG_CLIP);
+    if (right) lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_set_pos(l, x, y);
+    return l;
+}
+
+static lv_obj_t* icon(lv_obj_t* p, const lv_image_dsc_t* src, int x, int y) {
+    lv_obj_t* im = lv_image_create(p);
+    lv_image_set_src(im, src);
+    lv_obj_set_style_image_recolor(im, COL_TEXT_MUTED, 0);
+    lv_obj_set_style_image_recolor_opa(im, LV_OPA_COVER, 0);
+    lv_obj_set_pos(im, x, y);
+    return im;
+}
+
+static lv_obj_t* hbar(lv_obj_t* p, int x, int y, int w, int h, lv_color_t ind) {
+    lv_obj_t* b = lv_bar_create(p);
+    lv_obj_set_pos(b, x, y);
+    lv_obj_set_size(b, w, h);
+    lv_obj_set_style_bg_color(b, COL_TRACK, 0);
+    lv_obj_set_style_bg_opa(b, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(b, ind, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(b, h / 2, 0);
+    lv_obj_set_style_radius(b, h / 2, LV_PART_INDICATOR);
+    lv_obj_set_style_border_color(b, COL_TEXT_MUTED, LV_PART_INDICATOR);
+    lv_obj_set_style_border_width(b, 0, LV_PART_INDICATOR);
+    lv_bar_set_range(b, 0, 1000);
+    return b;
+}
+
 static void build_job() {
     s_job = lv_obj_create(nullptr);
     screen_style(s_job);
 
+    // Header: chevron-only back button, title + subtitle.
     lv_obj_t* back = lv_btn_create(s_job);
     lv_obj_set_pos(back, 8, 4);
-    lv_obj_set_size(back, 104, 44);
-    lv_obj_set_style_radius(back, 8, 0);
+    lv_obj_set_size(back, 44, 44);
+    lv_obj_set_style_radius(back, 10, 0);
     lv_obj_set_style_bg_color(back, COL_CARD, 0);
-    lv_obj_set_style_border_color(back, COL_TEXT_MUTED, 0);
+    lv_obj_set_style_border_color(back, COL_BORDER, 0);
     lv_obj_set_style_border_width(back, 1, 0);
-    lv_obj_t* bl = label(back, LV_SYMBOL_LEFT " Home", COL_TEXT, &spoolhard_mont_18);
+    lv_obj_set_style_shadow_width(back, 0, 0);
+    lv_obj_t* bl = label(back, LV_SYMBOL_LEFT, COL_TEXT, &spoolhard_mont_18);
     lv_obj_center(bl);
     lv_obj_add_event_cb(back, on_home, LV_EVENT_CLICKED, nullptr);
 
-    s_job_title = label(s_job, "", COL_TEXT, &spoolhard_mont_22);
-    lv_obj_set_width(s_job_title, 344);
+    s_job_title = label(s_job, "", COL_TEXT, &spoolhard_mont_18);
+    lv_obj_set_size(s_job_title, 410, 22);
     lv_label_set_long_mode(s_job_title, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(s_job_title, 124, 14);
+    lv_obj_set_pos(s_job_title, 62, 4);
 
-    s_job_arc = lv_arc_create(s_job);
-    lv_obj_set_pos(s_job_arc, 12, 60);
-    lv_obj_set_size(s_job_arc, 124, 124);
-    lv_arc_set_rotation(s_job_arc, 270);
-    lv_arc_set_bg_angles(s_job_arc, 0, 360);
-    lv_arc_set_range(s_job_arc, 0, 100);
-    lv_arc_set_value(s_job_arc, 0);
-    lv_obj_remove_style(s_job_arc, nullptr, LV_PART_KNOB);
-    lv_obj_clear_flag(s_job_arc, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_style_arc_width(s_job_arc, 12, LV_PART_MAIN);
-    lv_obj_set_style_arc_width(s_job_arc, 12, LV_PART_INDICATOR);
-    lv_obj_set_style_arc_color(s_job_arc, COL_BORDER, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(s_job_arc, COL_BRAND, LV_PART_INDICATOR);
+    s_job_sub = label(s_job, "", COL_TEXT_MUTED, &spoolhard_mont_16);
+    lv_obj_set_size(s_job_sub, 410, 20);
+    lv_label_set_long_mode(s_job_sub, LV_LABEL_LONG_DOT);
+    lv_label_set_recolor(s_job_sub, true);
+    lv_obj_set_pos(s_job_sub, 62, 27);
 
-    s_job_pct = label(s_job_arc, "--", COL_BRAND, &spoolhard_mont_28);
-    lv_obj_center(s_job_pct);
+    // Time card: time, bar + percent, ends, layers.
+    lv_obj_t* tc = card(s_job, 12, 58, 136, 120);
+    s_job_left = cell(tc, 12, 8, 114, COL_TEXT, &spoolhard_mont_28, false);
+    s_job_bar = hbar(tc, 12, 53, 60, 8, COL_PROGRESS);       // width set per update
+    s_job_pct = cell(tc, 64, 46, 60, COL_PROGRESS, &spoolhard_mont_18, true);
+    s_job_ends = cell(tc, 12, 74, 112, COL_TEXT_MUTED, &spoolhard_mont_16, false);
+    s_job_layer_ico = icon(tc, &scale_icon_layers, 12, 98);
+    s_job_layer = cell(tc, 34, 96, 90, COL_TEXT_MUTED, &spoolhard_mont_16, false);
 
-    s_job_left = label(s_job, "", COL_TEXT, &spoolhard_mont_28);
-    lv_obj_set_width(s_job_left, 316);
-    lv_label_set_long_mode(s_job_left, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(s_job_left, 152, 62);
+    // Temperatures card: icon column, Now (x 40..84), Target (x 90..142).
+    lv_obj_t* pc = card(s_job, 156, 58, 152, 120);
+    lv_obj_t* hn = cell(pc, 40, 6, 44, COL_TEXT_MUTED, &spoolhard_mont_16, true);
+    lv_label_set_text(hn, "Now");
+    lv_obj_t* ht = cell(pc, 88, 6, 54, COL_TEXT_MUTED, &spoolhard_mont_16, true);
+    lv_label_set_text(ht, "Target");
+    const lv_image_dsc_t* kIcons[TR_N] = {&scale_icon_nozzle, &scale_icon_bed, &scale_icon_chamber, &scale_icon_speed};
+    for (int i = 0; i < TR_N; ++i) {
+        const int y = 29 + i * 22;
+        icon(pc, kIcons[i], 10, y + 2);
+        if (i == TR_SPEED) {
+            s_job_tnow[i] = cell(pc, 34, y, 108, COL_TEXT, &spoolhard_mont_18, true);
+        } else {
+            s_job_tnow[i] = cell(pc, 34, y, 50, COL_TEXT, &spoolhard_mont_18, true);
+            s_job_ttgt[i] = cell(pc, 88, y + 1, 54, COL_TEXT_MUTED, &spoolhard_mont_16, true);
+        }
+    }
 
-    s_job_ends = label(s_job, "", COL_TEXT_MUTED, &spoolhard_mont_16);
-    lv_obj_set_width(s_job_ends, 316);
-    lv_label_set_long_mode(s_job_ends, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(s_job_ends, 152, 100);
+    // Fans card.
+    lv_obj_t* fn = card(s_job, 316, 58, 152, 120);
+    icon(fn, &scale_icon_fan, 10, 7);
+    lv_obj_t* fh0 = label(fn, "Fans", COL_TEXT_MUTED, &spoolhard_mont_16);
+    lv_obj_set_pos(fh0, 34, 6);
+    static const char* kFans[FR_N] = {"Part", "Aux", "Chamber"};
+    for (int i = 0; i < FR_N; ++i) {
+        const int y = 29 + i * 22;
+        lv_obj_t* l = label(fn, kFans[i], COL_TEXT_MUTED, &spoolhard_mont_16);
+        lv_obj_set_pos(l, 10, y + 1);
+        s_job_fan[i] = cell(fn, 82, y, 60, COL_TEXT, &spoolhard_mont_18, true);
+    }
 
-    s_job_state = label(s_job, "", COL_TEXT_MUTED, &spoolhard_mont_16);
-    lv_obj_set_width(s_job_state, 316);
-    lv_label_set_long_mode(s_job_state, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(s_job_state, 152, 124);
+    // Filament card: name x 35..161, bar x 167..257, Used x 267..315,
+    // Total x 325..373, Spool x 383..431, "!" at 433.
+    lv_obj_t* fc = card(s_job, 12, 186, 456, 126);
+    lv_obj_t* fh = label(fc, "Filament (g)", COL_TEXT_MUTED, &spoolhard_mont_16);
+    lv_obj_set_pos(fh, 11, 5);
+    lv_obj_t* hu = cell(fc, 267, 5, 48, COL_TEXT_MUTED, &spoolhard_mont_16, true);
+    lv_label_set_text(hu, "Used");
+    lv_obj_t* hT = cell(fc, 325, 5, 48, COL_TEXT_MUTED, &spoolhard_mont_16, true);
+    lv_label_set_text(hT, "Total");
+    lv_obj_t* hS = cell(fc, 383, 5, 48, COL_TEXT_MUTED, &spoolhard_mont_16, true);
+    lv_label_set_text(hS, "Spool");
 
-    s_job_cost = label(s_job, "", COL_BRAND, &spoolhard_mont_18);
-    lv_obj_set_width(s_job_cost, 316);
-    lv_label_set_long_mode(s_job_cost, LV_LABEL_LONG_DOT);
-    lv_obj_set_pos(s_job_cost, 152, 154);
+    s_job_hint = label(fc, "Reading the print file\xE2\x80\xA6", COL_TEXT_MUTED, &spoolhard_mont_16);
+    lv_obj_set_pos(s_job_hint, 11, 40);
 
-    s_job_hint = label(s_job, "Reading the print file\xE2\x80\xA6", COL_TEXT_MUTED, &spoolhard_mont_16);
-    lv_obj_set_width(s_job_hint, 456);
-    lv_obj_set_pos(s_job_hint, 12, 236);
-
-    // Tool rows: swatch 16 @x=0, label x=24..194 (170), bar x=200..320
-    // (120 x 10), grams right-aligned x=328..456 (128).
     for (int i = 0; i < UI_JOB_TOOLS; ++i) {
-        lv_obj_t* row = lv_obj_create(s_job);
-        lv_obj_set_pos(row, 12, 196 + i * 30);
-        lv_obj_set_size(row, 456, 28);
+        lv_obj_t* row = lv_obj_create(fc);
+        lv_obj_set_pos(row, 0, 29 + i * 22);
+        lv_obj_set_size(row, 454, 22);
         lv_obj_set_style_bg_opa(row, LV_OPA_TRANSP, 0);
         lv_obj_set_style_border_width(row, 0, 0);
         lv_obj_set_style_pad_all(row, 0, 0);
@@ -164,28 +263,18 @@ static void build_job() {
         lv_obj_clear_flag(row, LV_OBJ_FLAG_CLICKABLE);
         s_job_row[i] = row;
 
-        s_job_sw[i] = swatch(row, 16);
-        lv_obj_align(s_job_sw[i], LV_ALIGN_LEFT_MID, 0, 0);
-
-        s_job_lbl[i] = label(row, "", COL_TEXT, &spoolhard_mont_16);
-        lv_obj_set_width(s_job_lbl[i], 170);
+        s_job_sw[i] = swatch(row, 14);
+        lv_obj_set_pos(s_job_sw[i], 11, 4);
+        s_job_lbl[i] = cell(row, 35, 1, 126, COL_TEXT, &spoolhard_mont_16, false);
         lv_label_set_long_mode(s_job_lbl[i], LV_LABEL_LONG_DOT);
-        lv_obj_align(s_job_lbl[i], LV_ALIGN_LEFT_MID, 24, 0);
-
-        s_job_bar[i] = lv_bar_create(row);
-        lv_obj_set_size(s_job_bar[i], 120, 10);
-        lv_obj_align(s_job_bar[i], LV_ALIGN_LEFT_MID, 200, 0);
-        lv_obj_set_style_bg_color(s_job_bar[i], COL_BORDER, 0);
-        lv_obj_set_style_bg_color(s_job_bar[i], COL_BRAND, LV_PART_INDICATOR);
-        lv_obj_set_style_radius(s_job_bar[i], 5, 0);
-        lv_obj_set_style_radius(s_job_bar[i], 5, LV_PART_INDICATOR);
-        lv_bar_set_range(s_job_bar[i], 0, 1000);
-
-        s_job_g[i] = label(row, "", COL_TEXT_MUTED, &spoolhard_mont_16);
-        lv_obj_set_width(s_job_g[i], 128);
-        lv_obj_set_style_text_align(s_job_g[i], LV_TEXT_ALIGN_RIGHT, 0);
-        lv_label_set_long_mode(s_job_g[i], LV_LABEL_LONG_DOT);
-        lv_obj_align(s_job_g[i], LV_ALIGN_RIGHT_MID, 0, 0);
+        lv_obj_set_height(s_job_lbl[i], 20);
+        lv_label_set_recolor(s_job_lbl[i], true);
+        s_job_bar_t[i] = hbar(row, 167, 7, 90, 8, COL_BRAND);
+        s_job_used[i] = cell(row, 267, 1, 48, COL_TEXT, &spoolhard_mont_16, true);
+        s_job_tot[i]  = cell(row, 325, 1, 48, COL_TEXT_MUTED, &spoolhard_mont_16, true);
+        s_job_spool[i] = cell(row, 383, 1, 48, COL_TEXT, &spoolhard_mont_16, true);
+        s_job_short[i] = label(row, "!", COL_ERR, &spoolhard_mont_16);
+        lv_obj_set_pos(s_job_short[i], 435, 1);
 
         lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
     }
@@ -243,8 +332,28 @@ void ui_job_build() {
 
 static void fmt_g(char* buf, size_t n, float g) {
     if (g < 0.f) snprintf(buf, n, "-");
-    else if (g < 100.f) snprintf(buf, n, "%.1f", g);
+    else if (g < 1000.f) snprintf(buf, n, "%.1f", g);
     else snprintf(buf, n, "%.0f", g);
+}
+
+// Very dark filament colours vanish on the dark card: outline them.
+static bool is_dark(uint32_t rgb) {
+    const int r = (rgb >> 16) & 0xFF, g = (rgb >> 8) & 0xFF, b = rgb & 0xFF;
+    return rgb == 0 || (r * 299 + g * 587 + b * 114) / 1000 < 48;
+}
+
+static void set_temp(int row, int16_t now, int16_t tgt) {
+    char b[12];
+    if (now == INT16_MIN) snprintf(b, sizeof(b), "--");
+    else snprintf(b, sizeof(b), "%d\xC2\xB0", now);
+    lv_label_set_text(s_job_tnow[row], b);
+    const bool heating = now != INT16_MIN && tgt != INT16_MIN && tgt > 0 && abs(now - tgt) > 3;
+    lv_obj_set_style_text_color(s_job_tnow[row], heating ? COL_HEAT : COL_TEXT, 0);
+    if (!s_job_ttgt[row]) return;
+    if (tgt == INT16_MIN) b[0] = 0;
+    else if (tgt <= 0) snprintf(b, sizeof(b), "off");
+    else snprintf(b, sizeof(b), "%d\xC2\xB0", tgt);
+    lv_label_set_text(s_job_ttgt[row], b);
 }
 
 void ui_set_job_view(const UiJobSnapshot* snap) {
@@ -257,46 +366,78 @@ void ui_set_job_view(const UiJobSnapshot* snap) {
     ui_home_set_job_cue(snap->active);
 
     lv_label_set_text(s_job_title, snap->title);
-    char buf[64];
-    if (snap->progress_pct >= 0) {
-        lv_arc_set_value(s_job_arc, snap->progress_pct);
-        snprintf(buf, sizeof(buf), "%d%%", snap->progress_pct);
-    } else {
-        lv_arc_set_value(s_job_arc, 0);
-        snprintf(buf, sizeof(buf), "--");
-    }
-    lv_label_set_text(s_job_pct, buf);
+    char buf[96];
 
-    if (!snap->active) {
-        lv_label_set_text(s_job_left, "No print running");
-    } else if (snap->remaining_min >= 60) {
-        snprintf(buf, sizeof(buf), "%d h %02d m left", snap->remaining_min / 60, snap->remaining_min % 60);
-        lv_label_set_text(s_job_left, buf);
-    } else if (snap->remaining_min >= 0) {
-        snprintf(buf, sizeof(buf), "%d m left", snap->remaining_min);
-        lv_label_set_text(s_job_left, buf);
-    } else {
-        lv_label_set_text(s_job_left, "");
-    }
-
-    char ends[24] = "", layer[32] = "";
-    if (snap->ends_at[0]) snprintf(ends, sizeof(ends), "ends %s", snap->ends_at);
-    if (snap->layer_num >= 0 && snap->total_layers > 0)
-        snprintf(layer, sizeof(layer), "layer %d/%d", snap->layer_num, snap->total_layers);
-    snprintf(buf, sizeof(buf), "%s%s%s", ends, (ends[0] && layer[0]) ? " \xE2\x80\xA2 " : "", layer);
-    lv_label_set_text(s_job_ends, buf);
-
+    // Subtitle: "Plate 1 . Printing . $0.05 of $0.11"
     const char* st = snap->state;
     const char* human = !strcmp(st, "RUNNING") ? "Printing"
                       : !strcmp(st, "PAUSE")   ? "Paused"
                       : !strcmp(st, "PREPARE") ? "Preparing"
                       : !strcmp(st, "FINISH")  ? "Finished"
                       : !strcmp(st, "FAILED")  ? "Failed" : st;
-    lv_label_set_text(s_job_state, human);
-    lv_obj_set_style_text_color(s_job_state, !strcmp(st, "PAUSE") ? COL_BRAND : COL_TEXT_MUTED, 0);
+    const char* stc = !strcmp(st, "PAUSE") ? "f0b429" : !strcmp(st, "FAILED") ? "f87171" : "22c55e";
+    const char* dot = " \xE2\x80\xA2 ";
+    int n = 0;
+    buf[0] = 0;
+    if (snap->plate > 0) n += snprintf(buf + n, sizeof(buf) - n, "Plate %d%s", snap->plate, dot);
+    if (!snap->active) n += snprintf(buf + n, sizeof(buf) - n, "No print running");
+    else n += snprintf(buf + n, sizeof(buf) - n, "#%s %s#", stc, human);
+    if (snap->active && snap->cost_now[0] && n < (int)sizeof(buf))
+        snprintf(buf + n, sizeof(buf) - n, "%s#f0b429 %s# of %s", dot, snap->cost_now, snap->cost_all);
+    lv_label_set_text(s_job_sub, buf);
 
-    lv_label_set_text(s_job_cost, snap->cost_line);
+    // Time card.
+    if (snap->progress_pct >= 0) {
+        lv_bar_set_value(s_job_bar, snap->progress_pct * 10, LV_ANIM_OFF);
+        snprintf(buf, sizeof(buf), "%d%%", snap->progress_pct);
+    } else {
+        lv_bar_set_value(s_job_bar, 0, LV_ANIM_OFF);
+        snprintf(buf, sizeof(buf), "--");
+    }
+    lv_label_set_text(s_job_pct, buf);
+    {
+        // Bar fills the space left of the percent (x 12 .. text - 6).
+        lv_point_t sz;
+        lv_text_get_size(&sz, buf, &spoolhard_mont_18, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        int32_t bw = 112 - sz.x - 6;
+        if (bw < 20) bw = 20;
+        lv_obj_set_width(s_job_bar, bw);
+    }
+    if (!snap->active || snap->remaining_min < 0) snprintf(buf, sizeof(buf), "--");
+    else if (snap->remaining_min >= 60) snprintf(buf, sizeof(buf), "%dh %02dm", snap->remaining_min / 60, snap->remaining_min % 60);
+    else snprintf(buf, sizeof(buf), "%dm", snap->remaining_min);
+    lv_label_set_text(s_job_left, buf);
 
+    if (snap->ends_at[0]) snprintf(buf, sizeof(buf), "Ends %s", snap->ends_at);
+    else buf[0] = 0;
+    lv_label_set_text(s_job_ends, buf);
+    if (snap->layer_num >= 0 && snap->total_layers > 0) {
+        snprintf(buf, sizeof(buf), "%d / %d", snap->layer_num, snap->total_layers);
+        lv_label_set_text(s_job_layer, buf);
+        lv_obj_clear_flag(s_job_layer_ico, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_label_set_text(s_job_layer, "");
+        lv_obj_add_flag(s_job_layer_ico, LV_OBJ_FLAG_HIDDEN);
+    }
+
+    // Temperatures + speed.
+    set_temp(TR_NOZZLE,  snap->nozzle_c,  snap->nozzle_target_c);
+    set_temp(TR_BED,     snap->bed_c,     snap->bed_target_c);
+    set_temp(TR_CHAMBER, snap->chamber_c, INT16_MIN);
+    static const char* kSpeed[] = {"--", "Silent", "Standard", "Sport", "Ludicrous"};
+    lv_label_set_text(s_job_tnow[TR_SPEED],
+                      snap->speed_level >= 1 && snap->speed_level <= 4 ? kSpeed[snap->speed_level] : "--");
+
+    // Fans.
+    const int fans[FR_N] = {snap->fan_part, snap->fan_aux, snap->fan_chamber};
+    for (int i = 0; i < FR_N; ++i) {
+        if (fans[i] < 0) snprintf(buf, sizeof(buf), "--");
+        else snprintf(buf, sizeof(buf), "%d%%", fans[i]);
+        lv_label_set_text(s_job_fan[i], buf);
+        lv_obj_set_style_text_color(s_job_fan[i], fans[i] > 0 ? COL_TEXT : COL_TEXT_MUTED, 0);
+    }
+
+    // Filament rows.
     if (!snap->analysed) {
         lv_obj_clear_flag(s_job_hint, LV_OBJ_FLAG_HIDDEN);
         lv_label_set_text(s_job_hint, snap->active ? "Reading the print file\xE2\x80\xA6" : "");
@@ -311,21 +452,41 @@ void ui_set_job_view(const UiJobSnapshot* snap) {
         const UiJobTool& t = snap->tools[i];
         lv_obj_clear_flag(s_job_row[i], LV_OBJ_FLAG_HIDDEN);
         set_swatch(s_job_sw[i], t.color_rgb);
-        if (i == UI_JOB_TOOLS - 1 && snap->more_tools > 0) {
-            snprintf(buf, sizeof(buf), "%s +%d more", t.label, snap->more_tools);
-            lv_label_set_text(s_job_lbl[i], buf);
-        } else {
-            lv_label_set_text(s_job_lbl[i], t.label);
-        }
+        const bool dark = is_dark(t.color_rgb);
+        lv_obj_set_style_border_color(s_job_sw[i], dark ? COL_TEXT_MUTED : COL_BORDER, 0);
+        if (i == UI_JOB_TOOLS - 1 && snap->more_tools > 0)
+            snprintf(buf, sizeof(buf), "%s #" COL_HEX_MUTED " +%d more#", t.name, snap->more_tools);
+        else if (t.slot[0])
+            snprintf(buf, sizeof(buf), "%s #" COL_HEX_MUTED " %s#", t.name, t.slot);
+        else
+            snprintf(buf, sizeof(buf), "%s", t.name);
+        lv_label_set_text(s_job_lbl[i], buf);
+
+        lv_obj_set_style_bg_color(s_job_bar_t[i], t.color_rgb ? lv_color_hex(t.color_rgb) : COL_BRAND, LV_PART_INDICATOR);
+        lv_obj_set_style_border_width(s_job_bar_t[i], dark ? 1 : 0, LV_PART_INDICATOR);
         int v = t.total_g > 0.f ? (int)(t.used_g * 1000.f / t.total_g) : 0;
         if (v < 0) v = 0;
         if (v > 1000) v = 1000;
-        lv_bar_set_value(s_job_bar[i], v, LV_ANIM_OFF);
-        char u[12], tot[12];
-        fmt_g(u, sizeof(u), t.used_g);
-        fmt_g(tot, sizeof(tot), t.total_g);
-        snprintf(buf, sizeof(buf), "%s/%s g", u, tot);
-        lv_label_set_text(s_job_g[i], buf);
+        lv_bar_set_value(s_job_bar_t[i], v, LV_ANIM_OFF);
+        fmt_g(buf, sizeof(buf), t.used_g);
+        lv_label_set_text(s_job_used[i], buf);
+        fmt_g(buf, sizeof(buf), t.total_g);
+        lv_label_set_text(s_job_tot[i], buf);
+        // Spool: grams left (already net of this print's committed grams).
+        // Short = less than the rest of the print still needs.
+        bool shortOf = false;
+        if (t.spool_g < 0.f) {   // no spool mapped / never weighed
+            snprintf(buf, sizeof(buf), "-");
+        } else {
+            const float left = t.spool_g;
+            const float need = t.total_g - t.used_g;
+            shortOf = need > 0.f && left + 0.5f < need;
+            snprintf(buf, sizeof(buf), "%.0f", left);
+        }
+        lv_label_set_text(s_job_spool[i], buf);
+        lv_obj_set_style_text_color(s_job_spool[i], shortOf ? COL_ERR : COL_TEXT, 0);
+        if (shortOf) lv_obj_clear_flag(s_job_short[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(s_job_short[i], LV_OBJ_FLAG_HIDDEN);
     }
     lv_unlock();
 }

@@ -840,8 +840,23 @@ the new spool's job mark is seeded at the grams committed so far.
   `prints.view`), edit drawer (name/result/per-tool spool+grams+cost/note,
   "change spool weights" checkbox, Revert to `orig`), delete with "return
   filament to spools", "Delete older prints". `<img>` previews carry `?key=`.
-- LCD job view (`src/ui/ui_job.cpp`, "Ring + tool bars", needs `LV_USE_ARC 1`):
-  `< Home` hides it; while a job is active Home shows "Job >" and the header +
+- LCD job view (`src/ui/ui_job.cpp`, design "K2-A + fans"): chevron-only
+  44x44 back button, title + recoloured subtitle (plate . state . cost);
+  three top cards: time (28pt time left, bar + percent, ends, layers),
+  temperatures (icon-only rows, **Now / Target** columns for nozzle, bed,
+  chamber; current orange while > 3 deg off target; speed mode) and **Fans**
+  (Part / Aux / Chamber %, muted at 0); filament card with **Used / Total /
+  Spool** gram columns (no "/" anywhere: column headings carry the meaning;
+  Spool = `weight_current - consumed_since_weight` of the mapped spool,
+  `LiveJobTool::spool_left_g`, red + "!" when less than the rest of the print
+  needs; very dark filaments get an outline). Temps come from
+  `PrinterState::{nozzle,bed}_target`, `chamber_temp` (`chamber_temper` or H2
+  `device.ctc.info.temp`) and `speed_level` (`spd_lvl`); fans from
+  `PrinterState::fan_{part,aux,chamber}` (H2 `device.airduct.parts[]` func
+  0/1/2 `state` %, else legacy `cooling_fan_speed` / `big_fan1_speed` /
+  `big_fan2_speed` 0..15 strings scaled to %). All are in the report filter
+  and in `/api/printers` state. Icons (nozzle/bed/chamber/speed/layers/fan)
+  are in `build_scale_icons.py` `SMALL`. The back button hides it; while a job is active Home shows "Job >" and the header +
   bar (y 0..70) is a tap target that reopens it. Opens by itself once per job
   id at print start, and only over Home/job/receipt. On a history close the
   receipt shows until Done (5 min -> Home). loopTask builds `UiJobSnapshot` /

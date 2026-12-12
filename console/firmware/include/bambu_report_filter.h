@@ -42,6 +42,13 @@ inline void bambuBuildReportFilter(JsonDocument& f) {
     p["total_layer_num"] = true;
     p["bed_temper"]      = true;
     p["nozzle_temper"]   = true;
+    p["bed_target_temper"]    = true;   // LCD job view
+    p["nozzle_target_temper"] = true;
+    p["chamber_temper"]  = true;        // X1-series chamber sensor
+    p["spd_lvl"]         = true;
+    p["cooling_fan_speed"] = true;      // legacy fans, "0".."15"
+    p["big_fan1_speed"]  = true;
+    p["big_fan2_speed"]  = true;
     // Nozzle inventory + H2-series active-slot (device.extruder.info[].snow)
     JsonObject dev = p["device"].to<JsonObject>();
     dev["nozzle"]["info"][0]["diameter"] = true;
@@ -49,6 +56,9 @@ inline void bambuBuildReportFilter(JsonDocument& f) {
     ext["state"] = true;
     ext["info"][0]["id"]   = true;
     ext["info"][0]["snow"] = true;
+    dev["ctc"]["info"]["temp"] = true;  // H2-series chamber temperature
+    dev["airduct"]["parts"][0]["func"]  = true;   // H2-series fans (percent)
+    dev["airduct"]["parts"][0]["state"] = true;
     // AMS (tray_now, ams[].{id,humidity,temp,dry_setting,tray[]...}) and
     // external tray: whole subtrees (small; also feeds the ams_raw debug dump).
     p["ams"]      = true;

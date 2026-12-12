@@ -1684,6 +1684,10 @@ static void _refreshJobView() {
         _fnvS(h, jobId); _fnvS(h, st->gcode_state); _fnvS(h, st->subtask_name);
         _fnvV(h, st->progress_pct); _fnvV(h, st->remaining_min);
         _fnvV(h, st->layer_num); _fnvV(h, st->total_layers);
+        _fnvV(h, (int)st->nozzle_temp); _fnvV(h, (int)st->nozzle_target);
+        _fnvV(h, (int)st->bed_temp); _fnvV(h, (int)st->bed_target);
+        _fnvV(h, (int)st->chamber_temp); _fnvV(h, st->speed_level);
+        _fnvV(h, st->fan_part); _fnvV(h, st->fan_aux); _fnvV(h, st->fan_chamber);
         _fnvV(h, p->lastAnalysis().valid); _fnvV(h, g_store.generation());
         _fnvV(h, LocaleConfig::nowEpoch() / 60);
     }
@@ -1697,12 +1701,25 @@ static void _refreshJobView() {
     js.progress_pct = -1;
     js.remaining_min = -1;
     js.layer_num = -1;
+    js.plate = -1;
+    js.fan_part = js.fan_aux = js.fan_chamber = -1;
+    js.nozzle_c = js.nozzle_target_c = js.bed_c = js.bed_target_c = js.chamber_c = INT16_MIN;
     if (active) {
         String name = st->subtask_name;
         if (name.endsWith(".3mf")) name.remove(name.length() - 4);
-        const int plate = p->lastAnalysis().valid ? p->lastAnalysis().plate : -1;
-        if (plate > 0) snprintf(js.title, sizeof(js.title), "%s \xE2\x80\xA2 plate %d", name.length() ? name.c_str() : "Print", plate);
-        else           snprintf(js.title, sizeof(js.title), "%s", name.length() ? name.c_str() : "Print");
+        js.plate = p->lastAnalysis().valid ? p->lastAnalysis().plate : -1;
+        snprintf(js.title, sizeof(js.title), "%s", name.length() ? name.c_str() : "Print");
+        auto deg = [](float v) -> int16_t { return (int16_t)lroundf(v); };
+        // nozzle_temp / bed_temp stay 0 until the first report carries them.
+        if (st->nozzle_temp > 0.f)    js.nozzle_c        = deg(st->nozzle_temp);
+        if (st->nozzle_target >= 0.f) js.nozzle_target_c = deg(st->nozzle_target);
+        if (st->bed_temp > 0.f)       js.bed_c           = deg(st->bed_temp);
+        if (st->bed_target >= 0.f)    js.bed_target_c    = deg(st->bed_target);
+        if (st->chamber_temp > -999.f) js.chamber_c      = deg(st->chamber_temp);
+        js.speed_level = st->speed_level;
+        js.fan_part    = st->fan_part;
+        js.fan_aux     = st->fan_aux;
+        js.fan_chamber = st->fan_chamber;
         snprintf(js.state, sizeof(js.state), "%s", st->gcode_state.c_str());
         js.progress_pct  = st->progress_pct;
         js.remaining_min = st->remaining_min;
@@ -1722,19 +1739,22 @@ static void _refreshJobView() {
             else allRate = false;
             if (i < UI_JOB_TOOLS) {
                 UiJobTool& u = js.tools[js.n_tools++];
-                _toolLabel(u.label, sizeof(u.label), t.tool, t.material, t.ams_unit, t.slot);
+                snprintf(u.name, sizeof(u.name), "T%d %s", t.tool, t.material.length() ? t.material.c_str() : "?");
+                if (t.ams_unit == 254) snprintf(u.slot, sizeof(u.slot), "Ext");
+                else if (t.ams_unit >= 0 && t.slot >= 0) snprintf(u.slot, sizeof(u.slot), "%d.%d", t.ams_unit + 1, t.slot + 1);
                 u.color_rgb = _rgbOf(t.color);
                 u.used_g    = t.used_g;
                 u.total_g   = t.total_g;
+                u.spool_g   = t.spool_left_g;
             }
         }
         js.more_tools = n > UI_JOB_TOOLS ? n - UI_JOB_TOOLS : 0;
         if (anyRate) {
-            char a[24], b[24];
+            char b[20];
             const String cur = LocaleConfig::currency();
-            _fmtMoney(a, sizeof(a), costNow, cur);
+            _fmtMoney(js.cost_now, sizeof(js.cost_now), costNow, cur);
             _fmtMoney(b, sizeof(b), costAll, cur);
-            snprintf(js.cost_line, sizeof(js.cost_line), "%s so far of %s%s", a, b, allRate ? "" : "+");
+            snprintf(js.cost_all, sizeof(js.cost_all), "%s%s", b, allRate ? "" : "+");
         }
     }
     _hsPublishBegin();

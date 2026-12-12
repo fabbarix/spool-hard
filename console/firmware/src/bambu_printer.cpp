@@ -664,11 +664,46 @@ void BambuPrinter::_parseReport(const JsonDocument& doc) {
     if (print["total_layer_num"].is<int>())      _state.total_layers = print["total_layer_num"];
     if (print["bed_temper"].is<float>())         _state.bed_temp     = print["bed_temper"];
     if (print["nozzle_temper"].is<float>())      _state.nozzle_temp  = print["nozzle_temper"];
+    if (print["bed_target_temper"].is<float>())  _state.bed_target    = print["bed_target_temper"];
+    if (print["nozzle_target_temper"].is<float>()) _state.nozzle_target = print["nozzle_target_temper"];
+    if (print["chamber_temper"].is<float>())     _state.chamber_temp  = print["chamber_temper"];
+    if (print["spd_lvl"].is<int>())              _state.speed_level   = print["spd_lvl"];
+    // Legacy fan levels arrive as "0".."15" strings. H2 airduct (below)
+    // overrides them with real percents when present.
+    auto fanPct = [](JsonVariantConst v, int& out) {
+        if (!v.is<const char*>()) return;
+        int lv = atoi(v.as<const char*>());
+        if (lv < 0) lv = 0;
+        if (lv > 15) lv = 15;
+        out = (lv * 100 + 7) / 15;
+    };
+    fanPct(print["cooling_fan_speed"], _state.fan_part);
+    fanPct(print["big_fan1_speed"],    _state.fan_aux);
+    fanPct(print["big_fan2_speed"],    _state.fan_chamber);
 
     // Nozzle inventory (X1/P1 typically one, H2D two). Needed to key K-value
     // storage correctly since Bambu's pressure-advance is per-nozzle-diameter.
     JsonObjectConst device = print["device"];
     if (device) {
+        // H2-series chamber: device.ctc.info.temp. Plain degrees on the H2S;
+        // keep only the low 16 bits in case a firmware packs target << 16
+        // like device.bed / extruder do.
+        JsonVariantConst ctc = device["ctc"]["info"]["temp"];
+        if (ctc.is<int>()) _state.chamber_temp = (float)(ctc.as<int>() & 0xFFFF);
+
+        for (JsonVariantConst part : device["airduct"]["parts"].as<JsonArrayConst>()) {
+            if (!part["func"].is<int>() || !part["state"].is<int>()) continue;
+            int v = part["state"].as<int>();
+            if (v < 0) v = 0;
+            if (v > 100) v = 100;
+            switch (part["func"].as<int>()) {
+                case 0: _state.fan_part    = v; break;
+                case 1: _state.fan_aux     = v; break;
+                case 2: _state.fan_chamber = v; break;
+                default: break;
+            }
+        }
+
         JsonObjectConst nozzleInfo = device["nozzle"];
         if (nozzleInfo) {
             JsonArrayConst info = nozzleInfo["info"];
@@ -3525,6 +3560,10 @@ int BambuPrinter::liveJobTools(LiveJobTool* out, int max) const {
         o.used_g   = _deltaGrams(_lastAnalysis, t, 0, pct);
         o.total_g  = t.grams;
         o.rate     = _spoolRate(t.spool_id);
+        o.spool_left_g = -1.f;
+        SpoolRecord sp;
+        if (!t.spool_id.isEmpty() && g_store.findById(t.spool_id, sp) && sp.weight_current >= 0)
+            o.spool_left_g = std::max(0.f, (float)sp.weight_current - sp.consumed_since_weight);
     }
     return n;
 }

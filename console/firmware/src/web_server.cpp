@@ -3567,6 +3567,13 @@ static void serializePrinter(JsonObject out, const PrinterConfig& cfg, const Bam
     st["total_layers"]  = s.total_layers;
     st["bed_temp"]      = s.bed_temp;
     st["nozzle_temp"]   = s.nozzle_temp;
+    if (s.bed_target >= 0.f)    st["bed_target"]    = s.bed_target;
+    if (s.nozzle_target >= 0.f) st["nozzle_target"] = s.nozzle_target;
+    if (s.chamber_temp > -999.f) st["chamber_temp"] = s.chamber_temp;
+    if (s.speed_level > 0)      st["speed_level"]   = s.speed_level;
+    if (s.fan_part >= 0)        st["fan_part"]      = s.fan_part;
+    if (s.fan_aux >= 0)         st["fan_aux"]       = s.fan_aux;
+    if (s.fan_chamber >= 0)     st["fan_chamber"]   = s.fan_chamber;
     st["active_tray"]   = s.active_tray;
     st["last_report_ms_ago"] =
         s.last_report_ms ? (int)(millis() - s.last_report_ms) : -1;
